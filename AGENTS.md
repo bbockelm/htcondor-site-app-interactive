@@ -57,7 +57,7 @@ The bundle file is the site's to edit; README.md documents its fields. `web/src/
 
 - **A bad value is the built-in default**, with a `console.warn`. An `APPS` entry this server cannot serve is left out with a `console.info`. Nothing about either reaches the page.
 - **Declare what you read.** The server passes only declared names. `settings.test.ts` fails when `app.yaml` and `SETTING_NAMES` disagree.
-- **Older servers refuse an `app.yaml` with `settings:`** (they decode it strictly). `make bundle` drops the block unless `MANIFEST_SETTINGS=yes`; `scripts/stamp-manifest.py --drop-settings` does it.
+- **Older servers refuse an `app.yaml` with `settings:`** (they decode it strictly). `make bundle` keeps the block, and so do releases; `MANIFEST_SETTINGS=no` drops it, with `scripts/stamp-manifest.py --drop-settings`.
 
 ## The interface
 

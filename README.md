@@ -93,7 +93,7 @@ HTTP_API_SITE_APP_INTERACTIVE_APPS = qgis, jupyter, terminal
 HTTP_API_SITE_APP_INTERACTIVE_JUPYTER_MEMORY = 8
 ```
 
-Settings need an access point with site-app settings. An older one passes none, and the app behaves as if none were set. A value that cannot be used is ignored and the built-in default is used instead; the browser's console says which and why.
+Settings need an access point newer than htcondor-api v0.37.0. A value that cannot be used is ignored and the built-in default is used instead; the browser's console says which and why.
 
 | Setting | What it does | Format | Built-in default |
 | --- | --- | --- | --- |
@@ -107,7 +107,7 @@ Settings need an access point with site-app settings. An older one passes none, 
 
 `<APP>` is `JUPYTER`, `VSCODE`, `DESKTOP` or `TERMINAL`. The `_IMAGE` to `_SUBMIT_LINES` settings only fill in the Custom form, which the user can still change; they do not touch profiles. Memory and disk are in GB here, as on the form, while server profiles (`HTTP_API_INTERACTIVE_PROFILE_*`) take MB.
 
-Every setting is declared in `app.yaml`, with its description and default, because the access point passes the page only the settings an app declares. Access points from before site-app settings refuse a bundle whose `app.yaml` has a `settings` key, so `make bundle` leaves the declarations out unless told otherwise: `make bundle MANIFEST_SETTINGS=yes` keeps them, and such a bundle then needs an access point with site-app settings.
+Every setting is declared in `app.yaml`, with its description and default, because the access point passes the page only the settings an app declares. Access points without site-app settings (htcondor-api v0.37.0 and older) refuse a bundle whose `app.yaml` has a `settings` key. For those, build with `make bundle MANIFEST_SETTINGS=no`, which leaves the declarations out.
 
 ### A custom app
 

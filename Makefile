@@ -33,12 +33,12 @@ VERSION ?=
 REVISION ?=
 
 # Whether the bundle's app.yaml keeps its `settings:` declarations.
-# Access points from before site-app settings read app.yaml strictly
-# and refuse a bundle with a key they do not know -- the whole app
-# disappears -- so the default leaves them out and the bundle works
-# everywhere, with the built-in defaults. `yes` keeps them, for access
-# points that read settings; older ones then refuse the bundle.
-MANIFEST_SETTINGS ?= no
+# Access points without site-app settings (v0.37.0 and older) read
+# app.yaml strictly and refuse a bundle with a key they do not know --
+# the whole app disappears. `no` leaves the declarations out, for
+# those; the app then uses its built-in defaults. `make e2e` against
+# such a release needs `no` too.
+MANIFEST_SETTINGS ?= yes
 
 NPM := npm --prefix web
 
