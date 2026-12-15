@@ -1,0 +1,288 @@
+/* Vendored, not loaded from a CDN: the access point sends
+   Content-Security-Policy: default-src 'self', which blocks external
+   stylesheets and fonts. */
+
+:root {
+  --bg: #ffffff;
+  --fg: #1a1d21;
+  --muted: #5c6670;
+  --line: #d9dee3;
+  --accent: #1f6feb;
+  --accent-fg: #ffffff;
+  --ok: #1a7f37;
+  --warn: #9a6700;
+  --err: #b42318;
+  --radius: 8px;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15181c;
+    --fg: #e6e9ec;
+    --muted: #9aa4af;
+    --line: #2b3137;
+    --accent: #4d8ef7;
+    --ok: #3fb950;
+    --warn: #d29922;
+    --err: #f85149;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  line-height: 1.5;
+}
+
+/* The access point may inject a shell bar above the page. It sets this
+   variable so content can sit clear of it. */
+main {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: calc(1.5rem + var(--htcondor-shell-height, 0px)) 1rem 4rem;
+}
+
+h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+h2 { font-size: 1rem; margin: 2rem 0 .75rem; }
+p.lede { color: var(--muted); margin: 0 0 2rem; }
+
+fieldset { border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; margin: 0 0 1rem; }
+legend { padding: 0 .4rem; color: var(--muted); font-size: .85rem; }
+label { display: block; margin-bottom: .75rem; }
+label span { display: block; font-size: .85rem; color: var(--muted); margin-bottom: .2rem; }
+
+select, input[type='number'] {
+  width: 100%; padding: .5rem; font: inherit;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--bg); color: var(--fg);
+}
+
+button {
+  font: inherit; padding: .55rem 1.1rem; border-radius: var(--radius);
+  border: 1px solid var(--accent); background: var(--accent); color: var(--accent-fg);
+  cursor: pointer;
+}
+button:disabled { opacity: .5; cursor: not-allowed; }
+button.secondary { background: transparent; color: var(--fg); border-color: var(--line); }
+
+.dropzone {
+  border: 2px dashed var(--line); border-radius: var(--radius);
+  padding: 2rem 1rem; text-align: center; color: var(--muted);
+  cursor: pointer; transition: border-color .15s, background .15s;
+}
+.dropzone.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.dropzone input { display: none; }
+
+ul.files, ul.jobs { list-style: none; padding: 0; margin: .75rem 0 0; }
+ul.files li, ul.jobs li {
+  display: flex; align-items: center; gap: .75rem;
+  padding: .5rem .25rem; border-bottom: 1px solid var(--line);
+}
+ul.files li span.name, ul.jobs li span.name { flex: 1; overflow-wrap: anywhere; }
+.size, .meta { color: var(--muted); font-size: .85rem; }
+
+.status-ok { color: var(--ok); }
+.status-warn { color: var(--warn); }
+.status-err { color: var(--err); }
+
+.notice { padding: .75rem 1rem; border-radius: var(--radius); border: 1px solid var(--line); margin-bottom: 1rem; }
+.notice.error { border-color: var(--err); color: var(--err); }
+.notice.success { border-color: var(--ok); color: var(--ok); }
+
+/* One labelled place to put files. A pipeline with a single slot looks
+   exactly as it did before; one with several gets a heading each. */
+.slot + .slot { margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.slot h3 { font-size: .95rem; margin: 0 0 .15rem; }
+.slot p.meta { margin: 0 0 .6rem; }
+
+label.checkbox { display: flex; align-items: center; gap: .5rem; }
+label.checkbox input { width: auto; margin: 0; }
+label.checkbox span { display: inline; margin: 0; }
+
+textarea {
+  width: 100%; padding: .5rem; font: inherit; font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: .85rem; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--bg); color: var(--fg); resize: vertical;
+}
+
+/* A job row, and the details that open under it.
+   
+   The whole row is the button: a caret alone is a small target, and on
+   a phone it is the difference between opening a run and missing it.
+   It is styled as a line of text rather than as a control, because
+   twenty of them stacked as buttons would read as a wall of chrome. */
+ul.jobs li { display: block; }
+ul.jobs li button.row {
+  display: flex; align-items: baseline; gap: .75rem; width: 100%;
+  padding: .15rem 0; background: none; border: 0; color: inherit;
+  font: inherit; text-align: left; cursor: pointer;
+}
+ul.jobs li button.row:hover .name { text-decoration: underline; }
+ul.jobs li button.row .caret {
+  flex: none; width: .9rem; color: var(--muted); font-size: .7rem;
+  transition: transform .12s ease-in-out;
+}
+ul.jobs li button.row .caret.open { transform: rotate(90deg); }
+ul.jobs li button.row .name { flex: 1; overflow-wrap: anywhere; }
+ul.jobs li button.row .status { flex: none; }
+/* Pushed to the end and never wrapped: the age is the one thing in the
+   row that is read by scanning down a column. */
+ul.jobs li button.row .age { flex: none; margin-left: auto; white-space: nowrap; }
+
+.details { padding: .25rem 0 .5rem 1.65rem; }
+.details p.meta { margin: 0 0 .5rem; }
+.details .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+
+/* At phone width the status and the age keep the row's second line to
+   themselves rather than squeezing the name into a two-character
+   column. */
+@media (max-width: 36rem) {
+  ul.jobs li button.row { flex-wrap: wrap; row-gap: .15rem; }
+  ul.jobs li button.row .name { flex: 1 0 calc(100% - 1.65rem); }
+  ul.jobs li button.row .status { margin-left: 1.65rem; }
+  .details { padding-left: 1.65rem; }
+}
+
+.results { margin: .75rem 0 .25rem; }
+.results table { border-collapse: collapse; width: 100%; font-size: .85rem; }
+.results th, .results td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--line); }
+.results th { color: var(--muted); font-weight: 600; }
+.results td.num, .results th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.results th .sort { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+.results .bar {
+  display: inline-block; height: .55rem; margin-right: .4rem; vertical-align: baseline;
+  background: color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 2px;
+}
+.results pre.report {
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem;
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  padding: .75rem; border-radius: var(--radius);
+}
+.results img { max-width: 100%; height: auto; border-radius: var(--radius); }
+.results .error { color: var(--err); }
+
+/* The pipeline, its summary and its inline documentation. This block
+   is the first thing on the page: what you are running has to be
+   settled before the pickers below it mean anything.
+
+   An app with ONE pipeline draws no selector -- see
+   components/PipelineChooser -- and this is what fills that space. */
+.summary { margin: 0; }
+dl.about { margin: .75rem 0 0; font-size: .9rem; }
+dl.about dt { color: var(--muted); font-size: .8rem; margin-top: .6rem; }
+dl.about dd { margin: .1rem 0 0; }
+
+/* RESULT TABLES BECOME CARDS ON A PHONE.
+   ---------------------------------------------------------------
+   A six-column table at 390 CSS pixels is unreadable: it either
+   scrolls sideways, which hides the columns people came for, or it
+   squeezes every cell to two characters. A site reported exactly
+   this.
+
+   It is done in CSS, with a media query, and NOT by measuring the
+   viewport in JavaScript. A layout that depends on a measured width
+   is wrong for the first paint, wrong in a thumbnail, and wrong
+   whenever the page is rendered somewhere that is not a live browser
+   window. The browser already knows the width; ask it in the
+   stylesheet.
+
+   The column meaning travels with each value. `content: attr(
+   data-label)` puts the heading in front of the cell, which is why
+   every <td> in a results view carries data-label -- the headings
+   themselves are gone at this width, so without it a card is a column
+   of unlabelled numbers. A cell with no data-label simply renders
+   nothing before it.
+
+   Sorting survives: a table whose headings are buttons adds
+   `phone-sort`, and those buttons stay as a row above the cards
+   rather than disappearing with the rest of the header. */
+@media (max-width: 36rem) {
+  .results table.phone-cards,
+  .results table.phone-cards tbody,
+  .results table.phone-cards tr,
+  .results table.phone-cards td {
+    display: block;
+    width: 100%;
+  }
+
+  .results table.phone-cards thead { display: none; }
+
+  .results table.phone-cards tr {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: .4rem .6rem;
+    margin-bottom: .5rem;
+  }
+
+  .results table.phone-cards td {
+    padding: .15rem 0;
+    border-bottom: 0;
+  }
+  /* Right-aligned numbers are a column device. In a card the value
+     sits against its own label and has nothing to line up with. */
+  .results table.phone-cards td.num { text-align: left; }
+
+  /* Label on the left, value on the right -- but only for a cell that
+     HAS a label. A table whose rows are already labelled by a row
+     header (astro's statistics) puts the value plainly under it
+     instead of against an empty gutter. */
+  .results table.phone-cards td[data-label] {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .results table.phone-cards td[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: .8rem;
+    flex: 0 0 auto;
+  }
+
+  /* A row header inside the body is the card's own heading. */
+  .results table.phone-cards tbody th {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: .15rem 0;
+    border-bottom: 0;
+  }
+
+  /* The sortable headings, kept above the cards. */
+  .results table.phone-cards.phone-sort thead { display: block; }
+  .results table.phone-cards.phone-sort thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .75rem;
+    border: 0;
+    border-radius: 0;
+    padding: 0 0 .5rem;
+    margin: 0;
+  }
+  .results table.phone-cards.phone-sort thead tr::before {
+    content: 'Sort by';
+    color: var(--muted);
+    font-size: .8rem;
+  }
+  .results table.phone-cards.phone-sort thead th { display: none; }
+  .results table.phone-cards.phone-sort thead th.sortable {
+    display: block;
+    padding: 0;
+    border-bottom: 0;
+    text-align: left;
+  }
+
+  /* A job row is a flex line of name, state and up to three controls.
+     At this width the name takes the whole first line and the state
+     and buttons sit under it. Without this the name is squeezed into
+     whatever the buttons leave over -- about three characters, broken
+     mid-word, because it is the only flexible item in the row. */
+  ul.jobs li .job { flex-wrap: wrap; }
+  ul.jobs li .job span.name { flex: 1 0 100%; }
+}
