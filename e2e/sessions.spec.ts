@@ -182,7 +182,7 @@ test('a session with no slot says it is waiting, for how long, and can be stoppe
   const current = page.getByTestId('steps').locator('[aria-current="step"]');
   await expect(current).toContainText('Waiting for a slot', { timeout: 60_000 });
   await expect(current).toContainText(/\d+:\d\d/);
-  await expect(page.getByTestId('progress-phase')).toContainText('Waiting for a machine');
+  await expect(page.getByTestId('progress-phase')).toContainText('Waiting for a slot to match the requested session');
 
   // The list says the same, and offers progress rather than Open.
   await page.getByRole('link', { name: '← All sessions' }).click();

@@ -193,7 +193,7 @@ function phaseNote(phase: Phase, opening: boolean): string {
     case 'submitted':
       return 'Submitted. Sending it to the queue.';
     case 'waiting':
-      return 'Waiting for a machine with room for it. This is normal, and can take a while when the pool is busy.';
+      return 'Waiting for a slot to match the requested session. This is normal, and can take a while when the pool is busy.';
     case 'starting':
     case 'running':
       return 'It has a machine and is starting up.';

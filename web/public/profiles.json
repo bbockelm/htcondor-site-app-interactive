@@ -16,7 +16,7 @@
       "id": "jupyterlab-gpu",
       "type": "jupyter",
       "label": "JupyterLab with a GPU",
-      "description": "PyTorch with CUDA, on one GPU. GPU slots are scarcer, so expect a longer wait.",
+      "description": "PyTorch with CUDA, on one GPU.",
       "image": "quay.io/jupyter/pytorch-notebook:cuda12-latest",
       "cpus": 4,
       "memory_mb": 16384,
