@@ -1,8 +1,14 @@
-# HTCondor site app template
+# Interactive sessions
 
-A starting point for a custom job submission interface served by an HTCondor access point, to your group, at your site.
+A site app for an HTCondor access point that gives people one place to start and get back to interactive sessions — JupyterLab, VS Code, a desktop, a terminal — in the spirit of a JupyterHub front page.
 
-Clone it with **Use this template** on GitHub. It already works: pick a pipeline, drop files — or tick the box to use example data — submit, watch the jobs run, and read the results in the page. Delete the parts you do not want rather than assembling the parts you do.
+- **Your sessions:** every running or pending session of yours, of every kind, newest first: waiting for a slot (and for how long), starting, running, or held (and why). **Open** goes to the session; **Stop** ends it, after asking.
+- **Start a session:** choose the app (only those this access point offers), then one of the profiles your site set up for it, or **Custom** to pick the image and resources yourself.
+- **Progress:** after starting, a page follows it from submitted to waiting for a slot to starting to ready, then opens it.
+
+Opening a session goes to the access point's own page for it (`/interactive/jupyter/<id>`, `/interactive/vscode/<id>`, `/interactive/desktop/<id>`, `/interactive/terminal/<job>`), which hosts the viewer. This app holds no viewer of its own.
+
+It is built from [htcondor-site-app-template](https://github.com/bbockelm/htcondor-site-app-template).
 
 ```
 make dev      # dev server on :5173, proxying to an API server
@@ -11,95 +17,96 @@ make bundle   # dist/<name>.zip + .sha256 — the thing you deploy
 make e2e      # the real API server in Docker, driven through a browser
 ```
 
-## What you are building
+## Profiles
 
-A **site app** is static files — HTML, CSS and JavaScript — served by the access point's own API server, under `/site/<id>/`, to the groups an operator names. Because it is served from the same origin as the API, the user's existing session cookie is already there: your app calls `/api/v1/...` and is authenticated. There is no login to build, no token to store, no OAuth client to register.
-
-You get the queue, the submit path, file transfer, job output and the rest of the API. You bring the interface and the knowledge of what your lab actually runs.
-
-## Getting started
-
-1. **Use this template**, then clone your copy.
-2. Edit `app.yaml` — the name and description your users see.
-3. Copy `web/src/pipelines/wordfreq/` to a directory of your own — this is the part that is about your science. Everything else is scaffolding.
-4. Add it to `web/src/pipelines/index.ts`, and delete the pipelines you do not want.
-5. `make check`, then `make bundle`.
-
-Point the dev server at a real API server:
+What the Start form offers is in **`web/public/profiles.json`**. Edit it for your site, then `make bundle`. The build checks the file and refuses to produce a bundle from one with mistakes in it, naming each one:
 
 ```
-make dev API=https://your-access-point.example.edu
+public/profiles.json has problems:
+  profile "qgis-desktop": unknown key "memory"
+  profile "vscode": the API takes no GPU request for VS Code sessions; remove "gpus"
 ```
 
-Or run one locally with `htcondor-api --demo`, which brings up a personal HTCondor and a login you can use.
+The file:
+
+```json
+{
+  "allow_custom": true,
+  "profiles": [
+    {
+      "id": "qgis-desktop",
+      "type": "desktop",
+      "label": "QGIS desktop",
+      "description": "A Linux desktop with QGIS, in your browser.",
+      "image": "osdf:///chtc/staging/b/bbockelm/qgis-desktop-poc.sif",
+      "cpus": 2,
+      "memory_mb": 8192,
+      "disk_mb": 30000
+    }
+  ]
+}
+```
+
+| Field | | |
+| --- | --- | --- |
+| `allow_custom` | optional | `true` adds a **Custom** choice under every offered app, where the user types the image, CPUs, memory, disk and (where the app takes them) GPUs. Default `false`. |
+| `profiles[].id` | required | Unique; lower-case letters, digits and hyphens. |
+| `profiles[].type` | required | `jupyter`, `vscode`, `desktop` or `terminal`. |
+| `profiles[].label` | required | What the user picks, and what the session is called in the list afterwards. |
+| `profiles[].description` | optional | One line under the label: what it is for. |
+| `profiles[].image` | optional | The container image. Not for `terminal`, which runs on the machine as it is. Left out, the access point's default is used. For VS Code an administrator may pin one, and then this is ignored. |
+| `profiles[].cpus` | required | 1 to 64. |
+| `profiles[].memory_mb` | required | 256 to 262144. |
+| `profiles[].disk_mb` | required | 256 to 1048576. |
+| `profiles[].gpus` | optional | 0 to 16, for `jupyter` and `terminal` only. The routes for VS Code and desktops take no GPU request, so a profile asking for one there is refused rather than silently started without it. |
+| `profiles[].submit_lines` | optional | Extra submit-file lines, one per line, such as `+ProjectName = "smith_lab"`. The access point checks them and refuses ones that would change what the session is. |
+
+Any other key is an error, so a misspelling cannot quietly fall back to a default.
+
+A profile for an app this access point does not offer is not shown. In particular, `desktop` profiles stay hidden until the access point offers desktops, so one bundle works on servers with and without them. An app is listed only if it has at least one profile, or `allow_custom` is on.
+
+The shipped examples: JupyterLab, JupyterLab with a GPU, QGIS desktop, VS Code and a terminal. Delete the ones you do not want. Name images by a pinned tag where you can, and start each one once before shipping it: a wrong image name holds the session with a transfer error that does not mention the image.
+
+The app reads the file again when it loads, so a hand-edited copy inside a bundle is checked too; profiles that fail are left out and listed at the bottom of the page.
 
 ## Deploying
 
 ```
-make bundle
-scp dist/myapp.zip dist/myapp.zip.sha256 ap.example.edu:/etc/condor/webapps/
+make bundle APP=interactive
+scp dist/interactive.zip dist/interactive.zip.sha256 ap.example.edu:/etc/condor/webapps/
 ```
 
-Or take the bundle from a release instead of building it. Publishing a release on GitHub builds the app and attaches `myapp.zip` and `myapp.zip.sha256` to it (`.github/workflows/release.yml`), so a site that wants the app downloads two files and copies them across — no clone, no node, no build:
+The bundle's **file name is the app's id**: `interactive.zip` is served at `/site/interactive/`. Without `APP=` the name is the repository's directory name.
+
+The operator then names who may see it, once, in the access point's configuration:
 
 ```
-curl -LO https://github.com/<owner>/<repo>/releases/latest/download/myapp.zip
-curl -LO https://github.com/<owner>/<repo>/releases/latest/download/myapp.zip.sha256
-shasum -a 256 -c myapp.zip.sha256
-scp myapp.zip myapp.zip.sha256 ap.example.edu:/etc/condor/webapps/
+HTTP_API_SITE_APP_INTERACTIVE_GROUPS = smith_lab
 ```
 
-The release's tag is recorded inside the bundle as its `version`, so the access point's admin page can say which build is published. The asset keeps the plain `myapp.zip` name on purpose — see below.
+A bundle nobody has named groups for is not served at all. Publishing a GitHub release builds the bundle and attaches it (`.github/workflows/release.yml`).
 
-The bundle's **file name is the app's id**, so `myapp.zip` is served at `/site/myapp/`. Renaming the file deploys the same build as a second, independent app — which is how you stage a new version alongside the running one.
+`make bundle` is reproducible: the same source, profiles included, gives the same bytes and digest.
 
-Your operator writes one file beside it, once:
+## What it needs from the access point
 
-```yaml
-# /etc/condor/webapps/myapp.yaml
-groups: [smith_lab]    # who may see it. Required; the bundle cannot set this.
-home: true             # land these users here instead of the dashboard
-enabled: true
-```
+- The interactive apps it offers, from `GET /api/v1/auth/me` (`interactive`). A server too old to report this is taken to offer JupyterLab, VS Code and terminals, which is what such servers did.
+- Desktops need a server with the `desktop` app type and the console page `/interactive/desktop/<id>`. Against an older server they are simply not offered.
+- The same session limits, images and policy as the console: everything goes through the same API routes, so the operator's defaults and overrides apply.
 
-A bundle with no policy file beside it is not served at all. That is deliberate: who may see your app is the site's decision, never the bundle's, so forgetting the file fails closed rather than publishing your work to the whole pool.
+## Checks
 
-The server notices the new file and reloads it. There is no restart.
-
-`make bundle` is reproducible — the same source produces the same bytes and the same digest — so an operator can rebuild from your tagged commit and confirm that what is deployed is what you shipped.
-
-## Worked examples
-
-Three of them, in the app itself, behind the pipeline picker. Pick one in the running demo to see it; read `web/src/pipelines/<name>/` to see how it is built.
-
-| Pipeline | What it does | Worth reading for |
-| --- | --- | --- |
-| `pipelines/wordfreq` | Counts word frequencies in a dropped text file | **Start here.** The whole arc with nothing science-specific in the way — and an awk program generated in the browser, so no user text ever reaches the submit file |
-| `pipelines/astro` | Statistics and rendered previews from FITS images, with astropy | Getting a **binary** result — a picture — back to the page, and a job whose program is generated and uploaded rather than inlined |
-| `pipelines/blast` | Searches many query files against one database | **The DAG trick.** A large shared input uploaded *once* instead of once per job |
-
-A pipeline is five things: what files it takes (one labelled slot per kind, so a reference database and a pile of queries are not one pile), what controls it offers, what submit file it produces, how its results read, and what to run for someone who has no data of their own. The interface is in `web/src/pipelines/types.ts`. Everything else — identity, the file pickers, submit-then-upload-then-poll, the job list, rendering the results under a finished job — is the shell, and you do not have to touch it.
-
-Building your own is adding a directory and one line in `web/src/pipelines/index.ts`. Deleting the ones you do not want is deleting their line.
-
-## What not to do
-
-The short version of `AGENTS.md`, which you should read before writing code:
-
-- No CDN scripts, fonts or images. The server sends `default-src 'self'` and will block them.
-- Never hardcode `/site/myapp/`. Read `window.__HTCONDOR_APP__.base`.
-- No `groups` in `app.yaml` — who may see the app is set in the access point's configuration. No secrets anywhere in the bundle; it is public to everyone in its groups.
-- Do not invent API endpoints. Check `/openapi.json` on a running server.
+`make check` runs lint, typecheck, the unit tests (the API client, the session model, the profile checker and the Start form, all against a stubbed `fetch`) and the build. `make e2e` runs the bundle on a real API server in demo mode in Docker; see `AGENTS.md` for what that pool can and cannot start.
 
 ## Layout
 
 | Path | What it is |
 |---|---|
 | `app.yaml` | Name and description. Not groups, not id. |
-| `web/src/pipelines/` | **Your science lives here.** One directory per pipeline, plus the interface they implement. |
-| `web/src/lib/submit.ts` | Escaping, naming and sizing, shared by every pipeline. A mistake here is a security bug. |
-| `web/src/lib/api.ts` | Typed API client. Extend it rather than calling `fetch` directly. |
-| `web/src/lib/htcondor.ts` | Mount point and identity, from the server. |
-| `web/src/app.tsx` | The shell: identity, file pickers, submit, job list, results. Usually left alone. |
+| `web/public/profiles.json` | **The site's profiles.** |
+| `web/src/lib/api.ts` | Typed API client for the interactive routes. |
+| `web/src/lib/sessions.ts` | One session model over the three families of routes. |
+| `web/src/lib/profiles.ts` | The profile checker. |
+| `web/src/components/` | The Start form, the session list, the progress view. |
 | `e2e/` | Playwright, against a real server. |
-| `AGENTS.md` | Read before writing code, by a person or an assistant. |
+| `AGENTS.md` | Read before changing code, by a person or an assistant. |
