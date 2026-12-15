@@ -19,6 +19,17 @@ test.beforeEach(async ({ page }) => {
   await loginAs(page, 'admin', passwordFor(creds, 'admin'));
 });
 
+/**
+ * Answer GET /interactive/profiles as a server without the feature does,
+ * for tests that pick the bundle's profiles by id: a server that has the
+ * feature would otherwise replace them.
+ */
+async function useBundledProfiles(page: Page) {
+  await page.route('**/api/v1/interactive/profiles', (route) =>
+    route.fulfill({ status: 404, json: { error: 'not found' } }),
+  );
+}
+
 async function offered(page: Page): Promise<string[] | undefined> {
   const me = await (await page.request.get('/api/v1/auth/me')).json();
   return me.interactive ?? undefined;
@@ -78,6 +89,7 @@ test('a terminal starts, is listed as running, and is stopped from the list', as
   test.skip(!((await offered(page)) ?? ['terminal']).includes('terminal'), 'no terminals here');
   test.setTimeout(240_000);
   const violations = await watchCsp(page);
+  await useBundledProfiles(page);
 
   await page.goto(APP_URL);
   await page.getByTestId('kind').selectOption('terminal');
@@ -218,6 +230,7 @@ test('a desktop is offered when the server names it, and opens at its console pa
   page,
 }) => {
   const violations = await watchCsp(page);
+  await useBundledProfiles(page);
   await page.route('**/api/v1/auth/me', async (route) => {
     const res = await route.fetch();
     const me = await res.json();
@@ -258,4 +271,99 @@ test('a desktop is offered when the server names it, and opens at its console pa
   });
   expect(await violations()).toEqual([]);
   await page.waitForURL('**/interactive/desktop/d0e5', { timeout: 30_000 });
+});
+
+test("profiles come from the server when it has them, and from the bundle when it does not", async ({
+  page,
+}) => {
+  const res = await page.request.get('/api/v1/interactive/profiles');
+  await page.goto(APP_URL);
+  await expect(page.getByTestId('start-form')).toBeVisible();
+  // A server from before the feature answers 404, or with the web
+  // console's index.html and a 200: its catch-all takes any path it
+  // does not know. Either way, the bundle's profiles.json.
+  const served =
+    res.status() !== 404 && !(res.headers()['content-type'] ?? '').startsWith('text/html');
+  if (!served) {
+    await expect(page.getByTestId('profile-jupyterlab')).toBeVisible();
+  } else {
+    expect(res.status()).toBe(200);
+    const { profiles } = await res.json();
+    const first = (profiles ?? []).find((p: { type: string }) =>
+      ['jupyter', 'vscode', 'desktop', 'terminal'].includes(p.type),
+    );
+    if (first) {
+      await page.getByTestId('kind').selectOption(first.type);
+      await expect(page.getByTestId(`profile-${first.id}`)).toBeVisible();
+    }
+    await expect(page.getByTestId('profile-jupyterlab')).toHaveCount(0);
+  }
+  await expect(page.getByTestId('profiles-error')).toHaveCount(0);
+});
+
+// The server-profile contract is newer than the server this suite runs
+// against, so the two tests below answer GET /interactive/profiles and
+// the launch themselves.
+test("a server profile replaces the bundle's and is launched by name", async ({ page }) => {
+  await page.route('**/api/v1/auth/me', async (route) => {
+    const res = await route.fetch();
+    const me = await res.json();
+    await route.fulfill({ response: res, json: { ...me, interactive: ['jupyter', 'desktop'] } });
+  });
+  await page.route('**/api/v1/interactive/profiles', (route) =>
+    route.fulfill({
+      json: {
+        profiles: [
+          {
+            id: 'qgis',
+            type: 'desktop',
+            label: 'QGIS desktop',
+            description: 'From the server.',
+            image: 'docker://hub.example.org/qgis:1',
+            cpus: 2,
+            memory_mb: 8192,
+            disk_mb: 30000,
+          },
+        ],
+      },
+    }),
+  );
+  let posted: unknown;
+  await page.route('**/api/v1/apps', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posted = route.request().postDataJSON();
+    await route.fulfill({
+      status: 201,
+      json: { id: 'srv1', type: 'desktop', job_id: '998.0', state: 'waiting' },
+    });
+  });
+  await page.route('**/api/v1/apps/srv1', (route) =>
+    route.fulfill({ json: { id: 'srv1', type: 'desktop', job_id: '998.0', state: 'waiting' } }),
+  );
+
+  await page.goto(APP_URL);
+  // Only the server's profiles: the bundle's JupyterLab ones are gone,
+  // and JupyterLab, with no server profile, is listed only for Custom.
+  await page.getByTestId('kind').selectOption('desktop');
+  const choice = page.getByTestId('profile-qgis').locator('xpath=ancestor::label');
+  await expect(choice).toContainText('From the server.');
+  await expect(choice).toContainText('2 CPUs · 8 GB memory · 29.3 GB disk');
+  await expect(choice).toContainText('docker://hub.example.org/qgis:1');
+  await expect(page.getByTestId('profile-qgis-desktop')).toHaveCount(0);
+  await page.getByTestId('kind').selectOption('jupyter');
+  await expect(page.getByTestId('profile-jupyterlab')).toHaveCount(0);
+  await page.getByTestId('kind').selectOption('desktop');
+
+  await page.getByTestId('start').click();
+  await expect(page.getByTestId('progress')).toBeVisible();
+  expect(posted).toEqual({ type: 'desktop', profile: 'qgis' });
+});
+
+test("a failure reading the server's profiles is shown, not papered over", async ({ page }) => {
+  await page.route('**/api/v1/interactive/profiles', (route) =>
+    route.fulfill({ status: 500, json: { error: 'profile configuration unreadable' } }),
+  );
+  await page.goto(APP_URL);
+  await expect(page.getByTestId('profiles-error')).toContainText('profile configuration unreadable');
+  await expect(page.getByTestId('profile-jupyterlab')).toHaveCount(0);
 });

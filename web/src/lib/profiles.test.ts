@@ -3,6 +3,8 @@ import {
   customDefaults,
   formatMB,
   parseCustom,
+  parseServerProfiles,
+  profileSpec,
   profilesFor,
   resourceSummary,
   startableKinds,
@@ -114,6 +116,7 @@ describe('checking profiles', () => {
 
 describe('which kinds the Start form lists', () => {
   const config: ProfileConfig = {
+    source: 'bundle',
     allowCustom: false,
     profiles: validateProfiles({
       profiles: [base, { ...base, id: 'd', type: 'desktop' }],
@@ -176,7 +179,7 @@ describe('the custom form', () => {
       diskGB: '29.3',
       gpus: '0',
     });
-    expect(customDefaults('vscode', { profiles: [], allowCustom: true })).toEqual({
+    expect(customDefaults('vscode', { source: 'bundle', profiles: [], allowCustom: true })).toEqual({
       image: '',
       cpus: '1',
       memoryGB: '4',
@@ -197,5 +200,75 @@ describe('resources in words', () => {
     expect(resourceSummary({ cpus: 4, memory_mb: 16384, disk_mb: 20480, gpus: 1 })).toBe(
       '4 CPUs · 16 GB memory · 20 GB disk · 1 GPU',
     );
+  });
+});
+
+describe("the server's profiles", () => {
+  it('keeps what the server sets and leaves the rest absent', () => {
+    expect(
+      parseServerProfiles({ profiles: [{ id: 'jupyter_gpu', type: 'jupyter', label: 'GPU lab', gpus: 1 }] }),
+    ).toEqual([
+      {
+        source: 'server',
+        id: 'jupyter_gpu',
+        type: 'jupyter',
+        label: 'GPU lab',
+        description: undefined,
+        image: undefined,
+        cpus: undefined,
+        memory_mb: undefined,
+        disk_mb: undefined,
+        gpus: 1,
+      },
+    ]);
+  });
+
+  it('keeps the order it was given', () => {
+    const ids = parseServerProfiles({
+      profiles: [
+        { id: 'b', type: 'terminal', label: 'B' },
+        { id: 'a', type: 'jupyter', label: 'A' },
+      ],
+    }).map((p) => p.id);
+    expect(ids).toEqual(['b', 'a']);
+  });
+
+  it('leaves out what it cannot offer, and tolerates fields it does not know', () => {
+    const r = parseServerProfiles({
+      profiles: [
+        { id: 'r', type: 'rstudio', label: 'RStudio' },
+        { id: 'n', type: 'jupyter' },
+        { type: 'jupyter', label: 'No id' },
+        'junk',
+        { id: 'ok', type: 'vscode', label: 'OK', new_field: true, cpus: 'two' },
+      ],
+    });
+    expect(r.map((p) => p.id)).toEqual(['ok']);
+    expect(r[0].cpus).toBeUndefined();
+  });
+
+  it('reads a missing or malformed list as empty', () => {
+    expect(parseServerProfiles({})).toEqual([]);
+    expect(parseServerProfiles(null)).toEqual([]);
+  });
+
+  it('is launched by id alone; a bundled profile by its resources', () => {
+    const [server] = parseServerProfiles({ profiles: [{ ...base, id: 'qgis', type: 'desktop', image: 'x' }] });
+    expect(profileSpec(server)).toEqual({ kind: 'desktop', profile: 'qgis' });
+    const [bundled] = check([{ ...base, image: 'img' }]).config.profiles;
+    expect(profileSpec(bundled)).toEqual({
+      kind: 'jupyter',
+      image: 'img',
+      cpus: 1,
+      memory_mb: 1024,
+      disk_mb: 1024,
+      gpus: undefined,
+      submit_lines: undefined,
+    });
+  });
+
+  it('shows only the resources it sets', () => {
+    expect(resourceSummary({ cpus: 2 })).toBe('2 CPUs');
+    expect(resourceSummary({})).toBe('');
   });
 });

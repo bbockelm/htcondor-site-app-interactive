@@ -327,6 +327,40 @@ describe('starting a session', () => {
     ).toBeUndefined();
   });
 
+  it('a server profile is sent by name, with nothing it controls', () => {
+    expect(launchRequest({ kind: 'jupyter', profile: 'jupyter_gpu' })).toEqual({
+      path: '/jupyter/instances',
+      body: { profile: 'jupyter_gpu' },
+    });
+    expect(launchRequest({ kind: 'desktop', profile: 'qgis' })).toEqual({
+      path: '/apps',
+      body: { type: 'desktop', profile: 'qgis' },
+    });
+    expect(launchRequest({ kind: 'vscode', profile: 'code' })).toEqual({
+      path: '/apps',
+      body: { type: 'code-server', profile: 'code' },
+    });
+    expect(launchRequest({ kind: 'terminal', profile: 'shell' })).toEqual({
+      path: '/interactive/terminal',
+      body: { profile: 'shell' },
+    });
+  });
+
+  it('puts exactly the profile name on the wire for a server profile', async () => {
+    const calls = mockFetch({
+      'POST /api/v1/apps': () => json(app({ id: 'd8', type: 'desktop', job_id: '80.0' }), 201),
+      'POST /api/v1/jupyter/instances': () =>
+        json({ instance_id: 'j8', cluster_id: '81', proxy_path: '/api/v1/jupyter/instances/j8/proxy/' }, 201),
+    });
+    await launch({ kind: 'desktop', profile: 'qgis' });
+    const j = await launch({ kind: 'jupyter', profile: 'lab' });
+    expect(calls.map((c) => c.init?.body)).toEqual([
+      '{"type":"desktop","profile":"qgis"}',
+      '{"profile":"lab"}',
+    ]);
+    expect(j.image).toBeUndefined();
+  });
+
   it('returns the id each kind is watched and opened by', async () => {
     const calls = mockFetch({
       'POST /api/v1/jupyter/instances': () =>

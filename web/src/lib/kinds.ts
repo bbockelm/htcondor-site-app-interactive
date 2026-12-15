@@ -60,9 +60,10 @@ export const KIND_INFO: Record<Kind, KindInfo> = {
   },
 };
 
-/** What to start: a kind and a resource request. Built from a profile or the custom form. */
-export interface LaunchSpec {
+/** What to start, with the image and resources given here: a bundled profile, or Custom. */
+export interface ResourceLaunch {
   kind: Kind;
+  profile?: undefined;
   image?: string;
   cpus: number;
   memory_mb: number;
@@ -71,3 +72,14 @@ export interface LaunchSpec {
   submit_lines?: string;
 }
 
+/**
+ * What to start, by naming one of the server's profiles. The server
+ * takes the image and resources from it, and refuses a request that
+ * also sends them.
+ */
+export interface ProfileLaunch {
+  kind: Kind;
+  profile: string;
+}
+
+export type LaunchSpec = ResourceLaunch | ProfileLaunch;

@@ -19,6 +19,10 @@
 //   Desktop     /api/v1/apps, type desktop      (newer servers only)
 //   Terminal    /api/v1/interactive/terminal    handlers_interactive.go
 //
+// Each create route also takes `profile`, naming one of the server's
+// interactive profiles (GET /interactive/profiles); see
+// sessions.launchRequest.
+//
 // This file mirrors those shapes as they are; lib/sessions.ts turns
 // them into one. /interactive/terminal is not in openapi.json; its
 // shape is taken from the handler.
@@ -66,6 +70,26 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
+}
+
+/**
+ * GET a route that older servers do not have. Null when this one does
+ * not: a 404, or a 2xx HTML page. The web console's catch-all answers
+ * any path it does not know, /api/v1/ included, with its own
+ * index.html and a 200, so on the servers in use today a missing
+ * route looks like that rather than like a 404.
+ */
+async function optionalRequest(path: string): Promise<unknown> {
+  const res = await fetch(`${BASE}${path}`, { credentials: 'include' });
+  if (res.status === 401) {
+    redirectToLogin();
+    throw new ApiError(401, 'Session expired');
+  }
+  if (res.status === 404) return null;
+  if (!res.ok) throw await errorFrom(res);
+  if ((res.headers.get('Content-Type') ?? '').toLowerCase().startsWith('text/html')) return null;
+  const text = await res.text();
+  return text ? JSON.parse(text) : undefined;
 }
 
 function post<T>(path: string, body: unknown): Promise<T> {
@@ -198,6 +222,14 @@ export interface TerminalCreateResponse {
 export const api = {
   /** Who is logged in, and which interactive apps this access point offers. */
   me: () => request<Identity>('/auth/me'),
+
+  /**
+   * The interactive profiles this caller may use, in display order,
+   * already filtered by group and by which apps are enabled. Raw: read
+   * it with parseServerProfiles. Null when this server does not serve
+   * the route; see optionalRequest.
+   */
+  profiles: () => optionalRequest('/interactive/profiles'),
 
   jupyter: {
     list: () =>

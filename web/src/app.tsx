@@ -7,7 +7,7 @@ import { api } from './lib/api';
 import { app, siteProvidesNavigation, type Identity } from './lib/htcondor';
 import { rememberLabel } from './lib/labels';
 import { usePolling } from './lib/poll';
-import { loadProfiles, type ProfileCheck } from './lib/profiles';
+import { loadProfileState, type ProfileState } from './lib/profileSource';
 import { parseRoute, routeUrl, type Route } from './lib/route';
 import {
   launch,
@@ -30,7 +30,7 @@ const STOP_HIDE_MS = 60_000;
 
 export function App() {
   const [me, setMe] = useState<Identity | null>(null);
-  const [profiles, setProfiles] = useState<ProfileCheck | null>(null);
+  const [profiles, setProfiles] = useState<ProfileState | null>(null);
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.search));
   // The session a launch just returned, handed to the progress view so
   // its first paint says something.
@@ -41,7 +41,7 @@ export function App() {
       .me()
       .then(setMe)
       .catch(() => setMe({ authenticated: false }));
-    loadProfiles().then(setProfiles);
+    loadProfileState().then(setProfiles);
     const onPop = () => setRoute(parseRoute(window.location.search));
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -108,7 +108,7 @@ function Home({
   onProgress,
 }: {
   me: Identity | null;
-  profiles: ProfileCheck | null;
+  profiles: ProfileState | null;
   onLaunch: (spec: LaunchSpec, label: string) => Promise<void>;
   onProgress: (s: Session) => void;
 }) {
@@ -169,6 +169,11 @@ function Home({
 
       <section aria-labelledby="start-h">
         <h2 id="start-h">Start a session</h2>
+        {profiles?.serverError && (
+          <p className="notice error" role="alert" data-testid="profiles-error">
+            {profiles.serverError}. Reload the page to try again.
+          </p>
+        )}
         {me && profiles ? (
           <StartForm offered={offeredKinds(me)} config={profiles.config} onLaunch={onLaunch} />
         ) : (

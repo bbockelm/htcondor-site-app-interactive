@@ -17,7 +17,15 @@ import {
 import type { Identity } from './htcondor';
 import { KINDS, isKind, type Kind, type LaunchSpec } from './kinds';
 
-export { KINDS, KIND_INFO, isKind, type Kind, type LaunchSpec } from './kinds';
+export {
+  KINDS,
+  KIND_INFO,
+  isKind,
+  type Kind,
+  type LaunchSpec,
+  type ProfileLaunch,
+  type ResourceLaunch,
+} from './kinds';
 
 /** The `type` POST /apps takes, and GET /apps reports, for the kinds that are apps. */
 const APP_TYPE: Partial<Record<Kind, string>> = {
@@ -316,8 +324,26 @@ export async function fetchSession(kind: Kind, id: string): Promise<Session | un
   }
 }
 
-/** The request each family takes, for a spec. Exported for the tests. */
+/**
+ * The request each family takes, for a spec. Exported for the tests.
+ *
+ * A server profile is named and nothing else is sent: the server fills
+ * in the image and resources and answers 400 if they come along too.
+ * The apps route still gets `type`, which is how it tells a desktop
+ * from VS Code.
+ */
 export function launchRequest(spec: LaunchSpec): { path: string; body: Record<string, unknown> } {
+  if (spec.profile !== undefined) {
+    switch (spec.kind) {
+      case 'jupyter':
+        return { path: '/jupyter/instances', body: { profile: spec.profile } };
+      case 'vscode':
+      case 'desktop':
+        return { path: '/apps', body: { type: APP_TYPE[spec.kind], profile: spec.profile } };
+      case 'terminal':
+        return { path: '/interactive/terminal', body: { profile: spec.profile } };
+    }
+  }
   const image = spec.image?.trim() || undefined;
   const lines = spec.submit_lines?.trim() || undefined;
   const gpus = spec.gpus && spec.gpus > 0 ? spec.gpus : undefined;
@@ -349,7 +375,7 @@ export async function launch(spec: LaunchSpec): Promise<Session> {
         jobId: r.cluster_id ? `${r.cluster_id}.0` : undefined,
         phase: 'submitted',
         submittedAt: now,
-        image: spec.image,
+        image: spec.profile === undefined ? spec.image : undefined,
         proxyPath: r.proxy_path,
       };
     }

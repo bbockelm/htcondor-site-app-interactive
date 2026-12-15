@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StartForm } from './StartForm';
-import { validateProfiles, type ProfileConfig } from '../lib/profiles';
+import { parseServerProfiles, validateProfiles, type ProfileConfig } from '../lib/profiles';
 import type { Kind, LaunchSpec } from '../lib/sessions';
 import shippedJson from '../../public/profiles.json';
 
@@ -29,8 +29,9 @@ afterEach(() => {
 function render(
   offered: Kind[],
   onLaunch: (spec: LaunchSpec, label: string) => Promise<void> = async () => {},
+  cfg: ProfileConfig = config,
 ) {
-  act(() => root.render(<StartForm offered={offered} config={config} onLaunch={onLaunch} />));
+  act(() => root.render(<StartForm offered={offered} config={cfg} onLaunch={onLaunch} />));
 }
 
 const $ = <T extends Element = HTMLElement>(testid: string) =>
@@ -178,6 +179,52 @@ describe('the Start form', () => {
       click($('profile-custom')!);
       expect($('custom-image')).toBeNull();
       expect($('custom-gpus')).not.toBeNull();
+    });
+  });
+
+  describe("with the server's profiles", () => {
+    const server: ProfileConfig = {
+      source: 'server',
+      allowCustom: false,
+      profiles: parseServerProfiles({
+        profiles: [
+          {
+            id: 'qgis',
+            type: 'desktop',
+            label: 'QGIS desktop',
+            image: 'docker://hub.example.org/qgis:1',
+            cpus: 2,
+            memory_mb: 8192,
+            disk_mb: 30000,
+          },
+          { id: 'jupyter_gpu', type: 'jupyter', label: 'GPU lab', gpus: 1 },
+        ],
+      }),
+    };
+
+    it('shows what each sets, and launches it by id alone', async () => {
+      const onLaunch = vi.fn(async () => {});
+      render(['jupyter', 'desktop'], onLaunch, server);
+      expect(options()).toEqual(['jupyter', 'desktop']);
+      choose($<HTMLSelectElement>('kind')!, 'desktop');
+      const choice = $('profile-qgis')!.closest('label')!;
+      expect(choice.textContent).toContain('2 CPUs · 8 GB memory · 29.3 GB disk');
+      expect(choice.textContent).toContain('docker://hub.example.org/qgis:1');
+      expect(choice.querySelector('input:not([type="radio"])')).toBeNull(); // nothing to edit
+      await submit();
+      expect(onLaunch).toHaveBeenCalledWith({ kind: 'desktop', profile: 'qgis' }, 'QGIS desktop');
+    });
+
+    it('shows only what a profile sets', () => {
+      render(['jupyter'], undefined, server);
+      expect($('profile-jupyter_gpu')!.closest('label')!.textContent).toBe('GPU lab1 GPU');
+    });
+
+    it('offers nothing but Custom when the server has no profiles for you', () => {
+      render(['jupyter'], undefined, { source: 'server', allowCustom: false, profiles: [] });
+      expect($('nothing-offered')!.textContent).toBe('This access point has no session profiles for you.');
+      render(['jupyter'], undefined, { source: 'server', allowCustom: true, profiles: [] });
+      expect($('profile-custom')).not.toBeNull();
     });
   });
 });

@@ -52,7 +52,9 @@ export function StartForm({
       <p className="notice" data-testid="nothing-offered">
         {offered.length === 0
           ? 'This access point does not offer interactive sessions.'
-          : 'This app has no profiles for the sessions this access point offers. Ask the people who run it.'}
+          : config.source === 'server'
+            ? 'This access point has no session profiles for you.'
+            : 'This app has no profiles for the sessions this access point offers. Ask the people who run it.'}
       </p>
     );
   }
@@ -247,7 +249,10 @@ function ProfileChoice({
       <span className="choice-text">
         <strong>{profile.label}</strong>
         {profile.description && <span>{profile.description}</span>}
-        <span className="meta">{resourceSummary(profile)}</span>
+        {/* Read-only: a server profile is launched by its id, and the
+            server fills in what it sets. */}
+        {resourceSummary(profile) && <span className="meta">{resourceSummary(profile)}</span>}
+        {profile.image && <span className="meta image">{profile.image}</span>}
       </span>
     </label>
   );

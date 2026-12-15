@@ -1,7 +1,11 @@
 // Site-defined profiles: the choices offered under each kind of session.
 //
-// They live in web/public/profiles.json, which the site edits before
-// `make bundle`. The build checks the file with validateProfiles below
+// They come from one of two places. A server with interactive profiles
+// answers GET /api/v1/interactive/profiles, and then its list is the
+// whole list (see profileSource.ts). Otherwise they come from
+// web/public/profiles.json, which the site edits before `make bundle`.
+//
+// The rest of this header is about the bundled file. The build checks the file with validateProfiles below
 // (see vite.config.ts) and refuses to produce a bundle from a broken
 // one; the app checks it again when it loads, in case somebody edited
 // the copy inside a zip, and leaves out whatever does not pass.
@@ -13,7 +17,12 @@
 
 import { KIND_INFO, isKind, type Kind, type LaunchSpec } from './kinds';
 
-export interface Profile {
+/**
+ * A profile from the bundle's profiles.json. Every resource is set:
+ * the launch sends them.
+ */
+export interface BundleProfile {
+  source: 'bundle';
   /** Unique, lower-case letters, digits and hyphens. */
   id: string;
   type: Kind;
@@ -27,9 +36,30 @@ export interface Profile {
   submit_lines?: string;
 }
 
+/**
+ * A profile from the server. Launched by id; what it sets is shown and
+ * never sent, and a field it does not set is simply absent.
+ */
+export interface ServerProfile {
+  source: 'server';
+  id: string;
+  type: Kind;
+  label: string;
+  description?: string;
+  image?: string;
+  cpus?: number;
+  memory_mb?: number;
+  disk_mb?: number;
+  gpus?: number;
+}
+
+export type Profile = BundleProfile | ServerProfile;
+
 export interface ProfileConfig {
+  /** Where the profiles came from. Server profiles are the whole list when there are any to ask for. */
+  source: 'server' | 'bundle';
   profiles: Profile[];
-  /** Offer "Custom": the user picks the image and the resources. */
+  /** Offer "Custom": the user picks the image and the resources. Always the bundle's setting. */
   allowCustom: boolean;
 }
 
@@ -90,7 +120,11 @@ function checkInt(
 /** Check a parsed profiles.json. Never throws. */
 export function validateProfiles(doc: unknown): ProfileCheck {
   const errors: string[] = [];
-  const config: ProfileConfig = { profiles: [], allowCustom: false };
+  const config: ProfileConfig & { profiles: BundleProfile[] } = {
+    source: 'bundle',
+    profiles: [],
+    allowCustom: false,
+  };
   if (!isObject(doc)) {
     return { config, errors: ['profiles.json must hold an object with a "profiles" list'] };
   }
@@ -169,6 +203,7 @@ export function validateProfiles(doc: unknown): ProfileCheck {
     }
     if (errors.length > before) return;
     config.profiles.push({
+      source: 'bundle',
       id: id as string,
       type: type as Kind,
       label: (raw.label as string).trim(),
@@ -199,7 +234,7 @@ export async function loadProfiles(url = 'profiles.json'): Promise<ProfileCheck>
     doc = await res.json();
   } catch (e) {
     return {
-      config: { profiles: [], allowCustom: true },
+      config: { source: 'bundle', profiles: [], allowCustom: true },
       errors: [`profiles.json could not be read (${e instanceof Error ? e.message : e})`],
     };
   }
@@ -218,7 +253,40 @@ export function profilesFor(kind: Kind, config: ProfileConfig): Profile[] {
   return config.profiles.filter((p) => p.type === kind);
 }
 
+/**
+ * Read the server's profile list. Lenient where profiles.json is strict:
+ * the server has already checked its own configuration, and a field or
+ * a type this app does not know yet is a newer server, not a mistake.
+ * An entry with no id, no label or an unknown type is left out.
+ */
+export function parseServerProfiles(doc: unknown): ServerProfile[] {
+  const list = isObject(doc) && Array.isArray(doc.profiles) ? doc.profiles : [];
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
+  const out: ServerProfile[] = [];
+  for (const raw of list) {
+    if (!isObject(raw)) continue;
+    const id = str(raw.id);
+    const label = str(raw.label);
+    if (!id || !label || !isKind(raw.type)) continue;
+    out.push({
+      source: 'server',
+      id,
+      type: raw.type,
+      label: label.trim(),
+      description: str(raw.description),
+      image: str(raw.image),
+      cpus: num(raw.cpus),
+      memory_mb: num(raw.memory_mb),
+      disk_mb: num(raw.disk_mb),
+      gpus: num(raw.gpus) || undefined,
+    });
+  }
+  return out;
+}
+
 export function profileSpec(p: Profile): LaunchSpec {
+  if (p.source === 'server') return { kind: p.type, profile: p.id };
   return {
     kind: p.type,
     image: p.image,
@@ -237,18 +305,17 @@ export function formatMB(mb: number): string {
   return `${Number.isInteger(gb) ? gb : gb.toFixed(1)} GB`;
 }
 
-/** "2 CPUs · 8 GB memory · 29.3 GB disk · 1 GPU" */
+/** "2 CPUs · 8 GB memory · 29.3 GB disk · 1 GPU". A field that is not set is left out. */
 export function resourceSummary(r: {
-  cpus: number;
-  memory_mb: number;
-  disk_mb: number;
+  cpus?: number;
+  memory_mb?: number;
+  disk_mb?: number;
   gpus?: number;
 }): string {
-  const parts = [
-    `${r.cpus} CPU${r.cpus === 1 ? '' : 's'}`,
-    `${formatMB(r.memory_mb)} memory`,
-    `${formatMB(r.disk_mb)} disk`,
-  ];
+  const parts: string[] = [];
+  if (r.cpus) parts.push(`${r.cpus} CPU${r.cpus === 1 ? '' : 's'}`);
+  if (r.memory_mb) parts.push(`${formatMB(r.memory_mb)} memory`);
+  if (r.disk_mb) parts.push(`${formatMB(r.disk_mb)} disk`);
   if (r.gpus) parts.push(`${r.gpus} GPU${r.gpus === 1 ? '' : 's'}`);
   return parts.join(' · ');
 }
@@ -276,14 +343,13 @@ export type FieldErrors = Partial<Record<keyof CustomFields, string>>;
 export function customDefaults(kind: Kind, config: ProfileConfig): CustomFields {
   const first = profilesFor(kind, config)[0];
   const d = KIND_INFO[kind].defaults;
-  const src = first ?? { ...d, gpus: 0 };
   const gb = (mb: number) => String(Math.round((mb / 1024) * 10) / 10);
   return {
     image: KIND_INFO[kind].takesImage ? (first ? (first.image ?? '') : (d.image ?? '')) : '',
-    cpus: String(src.cpus),
-    memoryGB: gb(src.memory_mb),
-    diskGB: gb(src.disk_mb),
-    gpus: KIND_INFO[kind].takesGpus ? String(src.gpus ?? 0) : '0',
+    cpus: String(first?.cpus ?? d.cpus),
+    memoryGB: gb(first?.memory_mb ?? d.memory_mb),
+    diskGB: gb(first?.disk_mb ?? d.disk_mb),
+    gpus: KIND_INFO[kind].takesGpus ? String(first?.gpus ?? 0) : '0',
   };
 }
 
