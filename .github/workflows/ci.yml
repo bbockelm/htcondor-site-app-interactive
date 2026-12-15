@@ -63,7 +63,7 @@ jobs:
           # In a lab repository, pin a release tag instead. Tracking
           # somebody else's main branch means their merge breaks your
           # CI.
-          API_IMAGE: ghcr.io/bbockelm/golang-htcondor:devel
+          API_IMAGE: ghcr.io/htcondor/golang-htcondor:devel
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

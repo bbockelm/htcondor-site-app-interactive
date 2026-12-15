@@ -15,7 +15,7 @@ API ?= https://localhost:8443
 # site runs. (This repository's own CI overrides it with `devel`, the
 # server's main branch, because the two are developed together.) Pin a
 # release tag in your own repo.
-API_IMAGE ?= ghcr.io/bbockelm/golang-htcondor:latest
+API_IMAGE ?= ghcr.io/htcondor/golang-htcondor:latest
 POOL_IMAGE ?= htcondor/mini:latest
 # The port the demo server listens on, inside the container and out --
 # the same number both sides, which scripts/e2e.sh explains. Override

@@ -25,7 +25,7 @@ APP="${APP:-$(basename "$PWD")}"
 # DAGMan's refusal to keep a node log under /tmp. Both landed in the
 # server together; against an image older than that, the workflow
 # aborts in its first second and only that one spec fails.
-API_IMAGE="${API_IMAGE:-ghcr.io/bbockelm/golang-htcondor:latest}"
+API_IMAGE="${API_IMAGE:-ghcr.io/htcondor/golang-htcondor:latest}"
 POOL_IMAGE="${POOL_IMAGE:-htcondor/mini:latest}"
 # The SAME port inside the container and out, which is not fussiness.
 # Logging in is a real OAuth round trip and the server builds the IdP's
