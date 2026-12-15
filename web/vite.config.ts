@@ -2,6 +2,34 @@
 // accepts the `test` block below.
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import type { Plugin } from 'vite';
+import { validateProfiles } from './src/lib/profiles';
+
+// The site edits public/profiles.json and then builds. A file that does
+// not check fails the build here, naming each problem, rather than
+// shipping a bundle whose Start form is missing the profile somebody
+// mistyped. The app checks the file again when it loads; see
+// src/lib/profiles.ts.
+function checkProfiles(): Plugin {
+  const path = fileURLToPath(new URL('./public/profiles.json', import.meta.url));
+  return {
+    name: 'check-profiles',
+    buildStart() {
+      let doc: unknown;
+      try {
+        doc = JSON.parse(readFileSync(path, 'utf8'));
+      } catch (e) {
+        this.error(`public/profiles.json is not valid JSON: ${(e as Error).message}`);
+      }
+      const { errors } = validateProfiles(doc);
+      if (errors.length) {
+        this.error(`public/profiles.json has problems:\n  ${errors.join('\n  ')}`);
+      }
+    },
+  };
+}
 
 // base: './' is REQUIRED and is the one build setting that must not be
 // changed.
@@ -17,7 +45,7 @@ import react from '@vitejs/plugin-react';
 // src/lib/htcondor.ts.
 export default defineConfig({
   base: './',
-  plugins: [react()],
+  plugins: [react(), checkProfiles()],
   server: {
     port: 5173,
     // Dev only. In production the app is served by the same origin as

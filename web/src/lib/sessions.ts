@@ -1,0 +1,366 @@
+// One model for four kinds of session.
+//
+// The server has three families of routes for interactive work (see
+// lib/api.ts), each with its own idea of an id, a state and how to end
+// it. Everything above this file deals in Session and nothing else.
+
+import {
+  api,
+  ApiError,
+  type AppCreateRequest,
+  type AppSummary,
+  type JupyterCreateRequest,
+  type JupyterInstance,
+  type TerminalCreateRequest,
+  type TerminalSummary,
+} from './api';
+import type { Identity } from './htcondor';
+import { KINDS, isKind, type Kind, type LaunchSpec } from './kinds';
+
+export { KINDS, KIND_INFO, isKind, type Kind, type LaunchSpec } from './kinds';
+
+/** The `type` POST /apps takes, and GET /apps reports, for the kinds that are apps. */
+const APP_TYPE: Partial<Record<Kind, string>> = {
+  vscode: 'code-server',
+  desktop: 'desktop',
+};
+
+/** What every server before /auth/me's `interactive` field offered. */
+const LEGACY_OFFER: readonly Kind[] = ['jupyter', 'vscode', 'terminal'];
+
+/**
+ * The kinds a new session may be started in, in the server's order.
+ *
+ * Desktop appears only when the server names it, so against a server
+ * that has no desktops it is simply not offered. A name this app does
+ * not know is ignored. An ABSENT field is an old server, which offered
+ * the three it had; an empty list is a site that offers none.
+ */
+export function offeredKinds(me: Pick<Identity, 'interactive'> | null | undefined): Kind[] {
+  const said = me?.interactive;
+  if (!Array.isArray(said)) return [...LEGACY_OFFER];
+  const out: Kind[] = [];
+  for (const k of said) if (isKind(k) && !out.includes(k)) out.push(k);
+  return out;
+}
+
+/**
+ * Where a session is, in the order a launch passes through them.
+ *
+ * `running` is "the job is running", which is as much as a list can
+ * say cheaply. `ready` is "the server in it answers", which only the
+ * progress view asks, because asking costs a probe into the job.
+ */
+export type Phase = 'submitted' | 'waiting' | 'starting' | 'running' | 'ready' | 'held' | 'ended';
+
+export interface Session {
+  kind: Kind;
+  /** The id the console's page for this kind takes. */
+  id: string;
+  /** cluster.proc, or the complete id in multi-AP mode. */
+  jobId?: string;
+  phase: Phase;
+  /** A hold reason, or what a wait is for. Server text, to be shown as is. */
+  detail?: string;
+  /** When it was submitted, in milliseconds. */
+  submittedAt?: number;
+  image?: string;
+  /** A named terminal session's name. */
+  name?: string;
+  /** JupyterLab only: where the readiness probe goes. */
+  proxyPath?: string;
+}
+
+/** A stable key for a session across polls: kind and id. */
+export function sessionKey(s: Pick<Session, 'kind' | 'id'>): string {
+  return `${s.kind}:${s.id}`;
+}
+
+// HoldReasonCode 16, SpoolingInput: every spooled job is held under it
+// between submit and the end of its input transfer. Not a failure.
+const SPOOLING_INPUT = 16;
+
+function parseTime(s: string | undefined): number | undefined {
+  if (!s) return undefined;
+  const t = Date.parse(s);
+  return Number.isNaN(t) ? undefined : t;
+}
+
+/** The phase of a job from its JobStatus, for the kinds that report one. */
+function jobPhase(
+  status: number | undefined,
+  startedExecuting: number | undefined,
+  holdCode: number | undefined,
+): Phase {
+  switch (status) {
+    case undefined:
+    case 0:
+      return 'submitted';
+    case 1:
+      return 'waiting';
+    case 2:
+      // Matched, but still copying its inputs until the executable starts.
+      return startedExecuting ? 'running' : 'starting';
+    case 5:
+      return holdCode === SPOOLING_INPUT ? 'submitted' : 'held';
+    case 7: // suspended: it has a slot and will carry on
+      return 'starting';
+    default: // 3 removed, 4 completed, 6 transferring output
+      return 'ended';
+  }
+}
+
+export function fromJupyter(j: JupyterInstance): Session {
+  let phase = jobPhase(j.job_status, j.job_current_start_executing_date, j.hold_reason_code);
+  // The helper dials back from inside the running job; until it has,
+  // there is nothing to open.
+  if (phase === 'running' && !j.connected) phase = 'starting';
+  // A connected helper on a job the schedd query did not report is
+  // still a live session.
+  if (phase === 'submitted' && j.connected) phase = 'running';
+  if (j.reconnecting && phase === 'running') phase = 'starting';
+  return {
+    kind: 'jupyter',
+    id: j.instance_id,
+    jobId: j.job_id || (j.cluster_id ? `${j.cluster_id}.0` : undefined),
+    phase,
+    detail: phase === 'held' ? j.hold_reason : undefined,
+    submittedAt: parseTime(j.created_at),
+    image: j.image,
+    proxyPath: j.proxy_path,
+  };
+}
+
+/** The kind an app is, from the type the server reports. Unknown types are not ours. */
+export function appKind(type: string): Kind | undefined {
+  for (const k of KINDS) if (APP_TYPE[k] === type) return k;
+  return undefined;
+}
+
+export function fromApp(a: AppSummary): Session | undefined {
+  const kind = appKind(a.type);
+  if (!kind) return undefined;
+  let phase: Phase;
+  switch (a.state) {
+    case 'waiting':
+      phase = 'waiting';
+      break;
+    case 'starting':
+      phase = 'starting';
+      break;
+    case 'running':
+      phase = 'running';
+      break;
+    case 'held':
+      phase = 'held';
+      break;
+    default:
+      phase = 'ended';
+  }
+  return {
+    kind,
+    id: a.id,
+    jobId: a.job_id,
+    phase,
+    detail: phase === 'held' ? a.detail : undefined,
+    submittedAt: a.submitted ? a.submitted * 1000 : undefined,
+  };
+}
+
+export function fromTerminal(t: TerminalSummary): Session {
+  return {
+    kind: 'terminal',
+    id: t.job_id,
+    jobId: t.job_id,
+    phase: jobPhase(t.job_status, t.job_current_start_executing_date, t.hold_reason_code),
+    detail: t.hold_reason,
+    submittedAt: parseTime(t.submitted_at),
+    name: t.kind === 'session' ? t.name : undefined,
+  };
+}
+
+/**
+ * Newest first, as a TOTAL order.
+ *
+ * None of the list routes promises an order, and the list is polled, so
+ * anything left to arrival order swaps rows under the user's cursor.
+ * A session with no submission time yet is the newest of all.
+ */
+export function compareSessions(a: Session, b: Session): number {
+  const ta = a.submittedAt ?? Number.POSITIVE_INFINITY;
+  const tb = b.submittedAt ?? Number.POSITIVE_INFINITY;
+  if (ta !== tb) return tb > ta ? 1 : -1;
+  const ka = sessionKey(a);
+  const kb = sessionKey(b);
+  return ka < kb ? -1 : ka > kb ? 1 : 0;
+}
+
+export interface SessionList {
+  sessions: Session[];
+  /** One line per family that could not be read. The rest are still shown. */
+  errors: string[];
+}
+
+/**
+ * Every live session of the caller's, of every kind.
+ *
+ * All three families are asked whatever the site offers: a kind the
+ * site has stopped offering can still have sessions running, and they
+ * are still the user's to open and to stop. A family that fails is
+ * reported and the others are shown -- an old server without /apps
+ * should not empty the page.
+ */
+export async function listSessions(): Promise<SessionList> {
+  const [jup, apps, terms] = await Promise.allSettled([
+    api.jupyter.list(),
+    api.apps.list(),
+    api.terminals.list(),
+  ]);
+  const sessions: Session[] = [];
+  const errors: string[] = [];
+  const fail = (what: string, r: PromiseRejectedResult) => {
+    // 404 is a server without that family at all: nothing to report.
+    if (r.reason instanceof ApiError && r.reason.status === 404) return;
+    const msg = r.reason instanceof Error ? r.reason.message : String(r.reason);
+    errors.push(`Could not list ${what}: ${msg}`);
+  };
+  if (jup.status === 'fulfilled') sessions.push(...jup.value.map(fromJupyter));
+  else fail('JupyterLab sessions', jup);
+  if (apps.status === 'fulfilled') {
+    for (const a of apps.value) {
+      const s = fromApp(a);
+      if (s) sessions.push(s);
+    }
+  } else fail('VS Code and desktop sessions', apps);
+  if (terms.status === 'fulfilled') sessions.push(...terms.value.map(fromTerminal));
+  else fail('terminals', terms);
+  return {
+    sessions: sessions.filter((s) => s.phase !== 'ended').sort(compareSessions),
+    errors,
+  };
+}
+
+/**
+ * The console's page for a session.
+ *
+ * Those pages host the viewers -- JupyterLab and VS Code in a frame,
+ * noVNC for a desktop, xterm for a terminal -- so opening a session is
+ * going there. The shapes are the console's routes
+ * (webapi/frontend/src/app/interactive/<kind>/[id]): JupyterLab by
+ * instance id, VS Code and desktops by app id, a terminal by job id.
+ */
+export function consolePath(s: Pick<Session, 'kind' | 'id'>): string {
+  return `/interactive/${s.kind}/${encodeURIComponent(s.id)}`;
+}
+
+/** End a session: remove its job. */
+export async function stopSession(s: Session): Promise<void> {
+  if (s.kind === 'vscode' || s.kind === 'desktop') {
+    await api.apps.remove(s.id);
+    return;
+  }
+  if (!s.jobId) {
+    throw new Error('This session has no job yet. Try again in a few seconds.');
+  }
+  await api.jobs.remove(s.jobId);
+}
+
+/**
+ * One session, for the progress view, asked as precisely as each family
+ * allows -- including whether the server inside is answering yet.
+ *
+ * `undefined` means the server no longer knows the session: it ended,
+ * or never started.
+ */
+export async function fetchSession(kind: Kind, id: string): Promise<Session | undefined> {
+  switch (kind) {
+    case 'jupyter': {
+      let inst: JupyterInstance;
+      try {
+        inst = await api.jupyter.get(id);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return undefined;
+        throw e;
+      }
+      const s = fromJupyter(inst);
+      if (s.phase === 'running' && s.proxyPath) {
+        s.phase = (await api.jupyter.ready(s.proxyPath)) ? 'ready' : 'starting';
+      }
+      return s;
+    }
+    case 'vscode':
+    case 'desktop': {
+      let app: AppSummary;
+      try {
+        app = await api.apps.get(id);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return undefined;
+        throw e;
+      }
+      const s = fromApp(app);
+      // This call probes, so "running" here means the server answers.
+      if (s && s.phase === 'running') s.phase = 'ready';
+      return s;
+    }
+    case 'terminal': {
+      // No route reads one terminal; the list is the caller's own and short.
+      const t = (await api.terminals.list()).find((x) => x.job_id === id);
+      if (!t) return undefined;
+      const s = fromTerminal(t);
+      // A running terminal is attachable at once: there is no server in
+      // it to wait for. It also ends about two minutes after nobody is
+      // attached, which is why the progress view opens it straight away.
+      if (s.phase === 'running') s.phase = 'ready';
+      return s;
+    }
+  }
+}
+
+/** The request each family takes, for a spec. Exported for the tests. */
+export function launchRequest(spec: LaunchSpec): { path: string; body: Record<string, unknown> } {
+  const image = spec.image?.trim() || undefined;
+  const lines = spec.submit_lines?.trim() || undefined;
+  const gpus = spec.gpus && spec.gpus > 0 ? spec.gpus : undefined;
+  const res = { cpus: spec.cpus, memory_mb: spec.memory_mb, disk_mb: spec.disk_mb };
+  switch (spec.kind) {
+    case 'jupyter':
+      return { path: '/jupyter/instances', body: { image, ...res, gpus, submit_lines: lines } };
+    case 'vscode':
+    case 'desktop':
+      return {
+        path: '/apps',
+        body: { type: APP_TYPE[spec.kind], image, ...res, submit_lines: lines },
+      };
+    case 'terminal':
+      return { path: '/interactive/terminal', body: { ...res, gpus, submit_lines: lines } };
+  }
+}
+
+/** Start a session. Resolves to what the progress view watches. */
+export async function launch(spec: LaunchSpec): Promise<Session> {
+  const { body } = launchRequest(spec);
+  const now = Date.now();
+  switch (spec.kind) {
+    case 'jupyter': {
+      const r = await api.jupyter.create(body as unknown as JupyterCreateRequest);
+      return {
+        kind: 'jupyter',
+        id: r.instance_id,
+        jobId: r.cluster_id ? `${r.cluster_id}.0` : undefined,
+        phase: 'submitted',
+        submittedAt: now,
+        image: spec.image,
+        proxyPath: r.proxy_path,
+      };
+    }
+    case 'vscode':
+    case 'desktop': {
+      const r = await api.apps.create(body as unknown as AppCreateRequest);
+      return { ...(fromApp(r) ?? { kind: spec.kind, id: r.id, phase: 'submitted' }), submittedAt: now };
+    }
+    case 'terminal': {
+      const r = await api.terminals.create(body as unknown as TerminalCreateRequest);
+      return { kind: 'terminal', id: r.job_id, jobId: r.job_id, phase: 'submitted', submittedAt: now };
+    }
+  }
+}

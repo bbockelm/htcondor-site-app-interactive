@@ -1,0 +1,55 @@
+{
+  "$comment": "What the Start form offers. Edit before `make bundle`; the build refuses a file that does not check. Fields and rules: README.md, 'Profiles'.",
+  "allow_custom": true,
+  "profiles": [
+    {
+      "id": "jupyterlab",
+      "type": "jupyter",
+      "label": "JupyterLab",
+      "description": "Python notebooks with NumPy, SciPy, pandas and matplotlib.",
+      "image": "quay.io/jupyter/scipy-notebook:latest",
+      "cpus": 2,
+      "memory_mb": 4096,
+      "disk_mb": 4096
+    },
+    {
+      "id": "jupyterlab-gpu",
+      "type": "jupyter",
+      "label": "JupyterLab with a GPU",
+      "description": "PyTorch with CUDA, on one GPU. GPU slots are scarcer, so expect a longer wait.",
+      "image": "quay.io/jupyter/pytorch-notebook:cuda12-latest",
+      "cpus": 4,
+      "memory_mb": 16384,
+      "disk_mb": 20480,
+      "gpus": 1
+    },
+    {
+      "id": "qgis-desktop",
+      "type": "desktop",
+      "label": "QGIS desktop",
+      "description": "A Linux desktop with QGIS, in your browser.",
+      "image": "osdf:///chtc/staging/b/bbockelm/qgis-desktop-poc.sif",
+      "cpus": 2,
+      "memory_mb": 8192,
+      "disk_mb": 30000
+    },
+    {
+      "id": "vscode",
+      "type": "vscode",
+      "label": "VS Code",
+      "description": "The VS Code editor, with a terminal, running on a machine in the pool.",
+      "cpus": 1,
+      "memory_mb": 4096,
+      "disk_mb": 10240
+    },
+    {
+      "id": "terminal",
+      "type": "terminal",
+      "label": "Terminal",
+      "description": "A shell on a machine in the pool. It ends a few minutes after you close its tab.",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "disk_mb": 8192
+    }
+  ]
+}

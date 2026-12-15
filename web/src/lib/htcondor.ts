@@ -43,6 +43,17 @@ export interface Identity {
   username?: string;
   groups?: string[];
   is_admin?: boolean;
+  /**
+   * The interactive apps this access point offers, in the console's
+   * order: some of "jupyter", "vscode", "terminal", and "desktop" on a
+   * server that has desktops.
+   *
+   * ABSENT and EMPTY mean opposite things. An empty list is a site that
+   * offers none. An absent field is a server too old to say, and every
+   * such server offered jupyter, vscode and terminal. See
+   * lib/sessions.ts, offeredKinds.
+   */
+  interactive?: string[] | null;
 }
 
 /**
