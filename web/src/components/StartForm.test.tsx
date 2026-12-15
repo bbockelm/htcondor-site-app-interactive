@@ -174,6 +174,28 @@ describe('the Start form', () => {
       );
     });
 
+    it('sends extra submit lines from Advanced, which starts closed', async () => {
+      const onLaunch = vi.fn<(spec: LaunchSpec, label: string) => Promise<void>>(async () => {});
+      render(['jupyter', 'terminal'], onLaunch);
+      click($('profile-custom')!);
+      expect(($('advanced') as HTMLDetailsElement).open).toBe(false);
+      const lines = $<HTMLTextAreaElement>('custom-submit-lines')!;
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+      act(() => {
+        set.call(lines, '+ProjectName = "smith_lab"\nrequirements = HasCVMFS\n');
+        lines.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await submit();
+      expect(onLaunch.mock.calls[0][0]).toMatchObject({
+        kind: 'jupyter',
+        submit_lines: '+ProjectName = "smith_lab"\nrequirements = HasCVMFS',
+      });
+      // A terminal takes them too.
+      choose($<HTMLSelectElement>('kind')!, 'terminal');
+      click($('profile-custom')!);
+      expect($('custom-submit-lines')).not.toBeNull();
+    });
+
     it('asks a terminal for no image', () => {
       render(['terminal']);
       click($('profile-custom')!);

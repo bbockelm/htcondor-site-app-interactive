@@ -201,6 +201,8 @@ test('a session with no slot says it is waiting, for how long, and can be stoppe
   await cpus.pressSequentially('1');
   await page.getByTestId('custom-memory').fill('1');
   await page.getByTestId('custom-disk').fill('1');
+  await page.getByTestId('advanced').locator('summary').click();
+  await page.getByTestId('custom-submit-lines').fill('+SiteAppE2E = "extra lines"');
   await page.getByTestId('start').click();
 
   await expect(page.getByTestId('progress')).toBeVisible();
@@ -220,6 +222,12 @@ test('a session with no slot says it is waiting, for how long, and can be stoppe
   await expect(answer).not.toContainText(/TARGET|MY\.|Request[A-Z]/);
   const jobHref = await page.getByTestId('job-link').getAttribute('href');
   await expect(why.getByTestId('why-job-link')).toHaveAttribute('href', jobHref!);
+
+  // The extra submit line reached the job.
+  const jobId = decodeURIComponent(jobHref!.slice('/jobs/'.length));
+  const ad = await (await page.request.get(`/api/v1/jobs/${encodeURIComponent(jobId)}`)).json();
+  const extra = Object.entries(ad).find(([k]) => k.toLowerCase() === 'siteappe2e')?.[1];
+  expect(extra).toBe('extra lines');
 
   // The list says the same, and offers progress rather than Open.
   await page.getByRole('link', { name: '← All sessions' }).click();

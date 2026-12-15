@@ -143,7 +143,7 @@ describe('which kinds the Start form lists', () => {
 });
 
 describe('the custom form', () => {
-  const fields = { image: 'img', cpus: '4', memoryGB: '8', diskGB: '0.5', gpus: '1' };
+  const fields = { image: 'img', cpus: '4', memoryGB: '8', diskGB: '0.5', gpus: '1', submitLines: '' };
 
   it('turns GB into MB and keeps the rest', () => {
     expect(parseCustom('jupyter', fields)).toEqual({
@@ -152,13 +152,29 @@ describe('the custom form', () => {
   });
 
   it('says what is wrong with each field, in words', () => {
-    const r = parseCustom('jupyter', { image: 'a b', cpus: '', memoryGB: 'lots', diskGB: '5000', gpus: '1.5' });
+    const r = parseCustom('jupyter', {
+      image: 'a b',
+      cpus: '',
+      memoryGB: 'lots',
+      diskGB: '5000',
+      gpus: '1.5',
+      submitLines: '',
+    });
     expect(r.errors).toEqual({
       image: 'One image name, with no spaces.',
       cpus: 'Enter CPUs.',
       memoryGB: 'A number of GB, such as 8 or 0.5.',
       diskGB: 'Between 256 MB and 1024 GB.',
       gpus: 'GPUs must be a whole number.',
+    });
+  });
+
+  it('sends extra submit lines trimmed, and none when blank', () => {
+    expect(parseCustom('vscode', { ...fields, submitLines: '  +A = 1\n' }).spec).toMatchObject({
+      submit_lines: '+A = 1',
+    });
+    expect(parseCustom('vscode', { ...fields, submitLines: ' \n ' }).spec).toMatchObject({
+      submit_lines: undefined,
     });
   });
 
@@ -178,6 +194,7 @@ describe('the custom form', () => {
       memoryGB: '8',
       diskGB: '29.3',
       gpus: '0',
+      submitLines: '',
     });
     expect(customDefaults('vscode', { source: 'bundle', profiles: [], allowCustom: true })).toEqual({
       image: '',
@@ -185,6 +202,7 @@ describe('the custom form', () => {
       memoryGB: '4',
       diskGB: '10',
       gpus: '0',
+      submitLines: '',
     });
   });
 });

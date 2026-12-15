@@ -211,6 +211,28 @@ export function StartForm({
               />
             )}
           </div>
+          <details className="advanced" data-testid="advanced" open={fields.submitLines !== '' || undefined}>
+            <summary>Advanced</summary>
+            <div className="field wide">
+              <label htmlFor={`${uid}-submit-lines`}>
+                <span>Additional submit file lines</span>
+              </label>
+              <textarea
+                id={`${uid}-submit-lines`}
+                rows={3}
+                spellCheck={false}
+                autoComplete="off"
+                value={fields.submitLines}
+                placeholder={'+ProjectName = "smith_lab"'}
+                aria-describedby={`${uid}-submit-lines-hint`}
+                data-testid="custom-submit-lines"
+                onChange={(e) => setField('submitLines', e.target.value)}
+              />
+              <span className="meta" id={`${uid}-submit-lines-hint`}>
+                One per line.
+              </span>
+            </div>
+          </details>
         </fieldset>
       )}
 

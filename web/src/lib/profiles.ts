@@ -335,6 +335,8 @@ export interface CustomFields {
   memoryGB: string;
   diskGB: string;
   gpus: string;
+  /** Extra submit-file lines, one per line, as typed. */
+  submitLines: string;
 }
 
 export type FieldErrors = Partial<Record<keyof CustomFields, string>>;
@@ -350,6 +352,7 @@ export function customDefaults(kind: Kind, config: ProfileConfig): CustomFields 
     memoryGB: gb(first?.memory_mb ?? d.memory_mb),
     diskGB: gb(first?.disk_mb ?? d.disk_mb),
     gpus: KIND_INFO[kind].takesGpus ? String(first?.gpus ?? 0) : '0',
+    submitLines: '',
   };
 }
 
@@ -399,6 +402,7 @@ export function parseCustom(
       memory_mb: mem as number,
       disk_mb: disk as number,
       gpus: (gpus as number) || undefined,
+      submit_lines: f.submitLines.trim() || undefined,
     },
   };
 }

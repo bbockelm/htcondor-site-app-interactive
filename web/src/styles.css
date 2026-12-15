@@ -56,7 +56,7 @@ legend { padding: 0 .4rem; color: var(--muted); font-size: .85rem; }
 label { display: block; margin-bottom: .75rem; }
 label span { display: block; font-size: .85rem; color: var(--muted); margin-bottom: .2rem; }
 
-select, input[type='text'] {
+select, input[type='text'], textarea {
   width: 100%; padding: .5rem; font: inherit;
   border: 1px solid var(--line); border-radius: var(--radius);
   background: var(--bg); color: var(--fg);
@@ -131,6 +131,8 @@ fieldset.custom .resources { display: grid; grid-template-columns: repeat(auto-f
 .field .field-error { color: var(--err); font-size: .85rem; margin-top: .2rem; }
 .field .meta { margin-top: .2rem; }
 .submit-row { margin: .5rem 0 1rem; }
+textarea { font-family: ui-monospace, SFMono-Regular, monospace; font-size: .85rem; resize: vertical; }
+details.advanced summary { cursor: pointer; color: var(--muted); font-size: .9rem; margin-bottom: .5rem; }
 
 /* The progress view: four steps, the current one marked. */
 ol.steps { list-style: none; padding: 0; margin: 1rem 0; }
