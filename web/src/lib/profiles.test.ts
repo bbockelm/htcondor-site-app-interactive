@@ -30,7 +30,7 @@ describe('the shipped profiles.json', () => {
     expect(qgis).toMatchObject({
       type: 'desktop',
       label: 'QGIS desktop',
-      image: 'osdf:///chtc/staging/b/bbockelm/qgis-desktop-poc.sif',
+      image: 'docker://hub.osg-htc.org/bbockelm_public/qgis-desktop-poc:20261214',
       cpus: 2,
       memory_mb: 8192,
       disk_mb: 30000,
@@ -170,7 +170,7 @@ describe('the custom form', () => {
   it('starts from the first profile of the kind, else the server defaults', () => {
     const { config } = validateProfiles(shipped);
     expect(customDefaults('desktop', config)).toEqual({
-      image: 'osdf:///chtc/staging/b/bbockelm/qgis-desktop-poc.sif',
+      image: 'docker://hub.osg-htc.org/bbockelm_public/qgis-desktop-poc:20261214',
       cpus: '2',
       memoryGB: '8',
       diskGB: '29.3',

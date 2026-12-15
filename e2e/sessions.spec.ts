@@ -251,7 +251,7 @@ test('a desktop is offered when the server names it, and opens at its console pa
   await expect(page.getByRole('heading', { name: 'Starting QGIS desktop' })).toBeVisible();
   expect(posted).toEqual({
     type: 'desktop',
-    image: 'osdf:///chtc/staging/b/bbockelm/qgis-desktop-poc.sif',
+    image: 'docker://hub.osg-htc.org/bbockelm_public/qgis-desktop-poc:20261214',
     cpus: 2,
     memory_mb: 8192,
     disk_mb: 30000,

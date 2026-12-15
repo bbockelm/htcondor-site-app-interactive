@@ -86,7 +86,7 @@ describe('the Start form', () => {
     expect(onLaunch).toHaveBeenCalledWith(
       {
         kind: 'desktop',
-        image: 'osdf:///chtc/staging/b/bbockelm/qgis-desktop-poc.sif',
+        image: 'docker://hub.osg-htc.org/bbockelm_public/qgis-desktop-poc:20261214',
         cpus: 2,
         memory_mb: 8192,
         disk_mb: 30000,
