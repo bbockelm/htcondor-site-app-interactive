@@ -8,7 +8,7 @@ import { app, siteProvidesNavigation, type Identity } from './lib/htcondor';
 import { rememberLabel, rememberName } from './lib/labels';
 import { usePolling } from './lib/poll';
 import { loadProfileState, type ProfileState } from './lib/profileSource';
-import { STILL_FAILING_MS, isTransient, keepTrying } from './lib/reconnect';
+import { STILL_FAILING_MS, isTransient, jitter, keepTrying } from './lib/reconnect';
 import { parseRoute, routeUrl, type Route } from './lib/route';
 import { parseSettings, resolveEntries } from './lib/settings';
 import {
@@ -172,7 +172,9 @@ function Home({
     setNow(Date.now());
   }, []);
 
-  usePolling(refresh, LIST_INTERVAL_MS);
+  // Jittered while the server is not answering, so that every tab left
+  // open does not ask again at the same moment it comes back.
+  usePolling(refresh, () => (last.current?.reconnecting ? jitter(LIST_INTERVAL_MS) : LIST_INTERVAL_MS));
 
   // APPS entries this access point cannot serve are left out of the
   // menu without a word on the page; the console says which and why.

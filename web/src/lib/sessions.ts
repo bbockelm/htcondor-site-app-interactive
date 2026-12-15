@@ -271,29 +271,54 @@ function adInt(ad: unknown, name: string): number | undefined {
 }
 
 /**
- * A held session whose summary did not say why, asked of its job.
- *
- * The app routes never report HoldReasonCode, and older servers leave it
- * out elsewhere too; but a job sending its input files is held under
- * code 16 until they arrive, and that is part of submitting, not a hold
- * anybody should read about. A job that is no longer there stays held
- * (its end comes on the next read); any other failure is thrown, to be
- * retried, rather than guessed at.
+ * How long a hold for sending input files is believed to be that. The
+ * schedd runs no periodic expressions on such a hold and aborts it
+ * only after 12 hours, so an upload that died -- the API server
+ * restarted in the middle of it, say -- would otherwise read as
+ * "sending" all that time.
  */
-export async function settleHold(s: Session): Promise<Session> {
-  if (s.phase !== 'held' || s.holdCode !== undefined || !s.jobId) return s;
+export const SPOOL_WINDOW_MS = 15 * 60_000;
+
+/** What a hold for files that never arrived says. */
+export const SPOOL_STUCK = 'The session’s files never finished uploading.';
+
+/**
+ * Settle a hold the summary could not: whether it is a job still
+ * sending its input files, which is part of submitting, or a hold.
+ *
+ * - A hold whose code the summary did not give (the app routes never
+ *   report HoldReasonCode, and older servers leave it out elsewhere
+ *   too) is asked of its job.
+ * - A hold for sending files (code 16) is that only while recent:
+ *   within SPOOL_WINDOW_MS of StageInStart, else of QDate. Past that it
+ *   is a hold, in plain words, to stop and start again. When the
+ *   summary's own submission time is past the window, the job is asked
+ *   for StageInStart, which can be later.
+ *
+ * A job that is no longer there is left as the summary says (its end
+ * comes on the next read); any other failure is thrown, to be retried,
+ * rather than guessed at.
+ */
+export async function settleHold(s: Session, now = Date.now()): Promise<Session> {
+  const unknownHold = s.phase === 'held' && s.holdCode === undefined;
+  const oldSpool =
+    s.spooling === true && (s.submittedAt === undefined || now - s.submittedAt > SPOOL_WINDOW_MS);
+  if (!s.jobId || (!unknownHold && !oldSpool)) return s;
   let ad: unknown;
   try {
     ad = await api.jobs.get(s.jobId);
   } catch (e) {
-    if (isNotFound(e)) return s;
-    throw e;
+    if (!isNotFound(e)) throw e;
+    ad = undefined;
   }
-  const code = adInt(ad, 'HoldReasonCode');
-  if (code === SPOOLING_INPUT) {
+  const code = ad === undefined ? s.holdCode : adInt(ad, 'HoldReasonCode');
+  if (code !== SPOOLING_INPUT) return { ...s, holdCode: code };
+  const secs = adInt(ad, 'StageInStart') || adInt(ad, 'QDate');
+  const since = secs ? secs * 1000 : s.submittedAt;
+  if (since !== undefined && now - since <= SPOOL_WINDOW_MS) {
     return { ...s, phase: 'submitted', spooling: true, detail: undefined, holdCode: code };
   }
-  return { ...s, holdCode: code };
+  return { ...s, phase: 'held', spooling: undefined, detail: SPOOL_STUCK, holdCode: code };
 }
 
 type Family = 'jupyter' | 'apps' | 'terminals';
@@ -364,7 +389,7 @@ const NOTHING_YET: FamilyState = { sessions: [], answered: false, absence: PRESE
  */
 export async function listSessions(prev?: SessionList, now = Date.now()): Promise<SessionList> {
   const results = await Promise.allSettled(
-    FAMILIES.map(async (f) => Promise.all((await f.read()).map(settleHold))),
+    FAMILIES.map(async (f) => Promise.all((await f.read()).map((s) => settleHold(s, now)))),
   );
   const errors: string[] = [];
   let reconnecting = false;
@@ -451,25 +476,45 @@ export async function stopSession(s: Session): Promise<void> {
   await api.jobs.remove(s.jobId);
 }
 
+/** A read that found no such session. */
+export interface NotFound {
+  notFound: true;
+  /**
+   * The API itself said so: its own JSON 404, or a list it returned
+   * without the session. Not an HTML or plain-text 404 from something
+   * in front of it.
+   */
+  fromApi: boolean;
+}
+
+function notFound(e: unknown): NotFound | undefined {
+  return isNotFound(e) ? { notFound: true, fromApi: (e as ApiError).fromApi } : undefined;
+}
+
+export function isNotFoundResult(r: Session | NotFound): r is NotFound {
+  return 'notFound' in r;
+}
+
 /**
  * One session, for the progress view, asked as precisely as each family
  * allows -- including whether the server inside is answering yet.
  *
- * `undefined` is one answer of "no such session" (a 404, or a terminal
- * missing from the list). That alone does not mean it ended: a server
- * in the middle of a restart says the same. lib/watch.ts decides.
+ * A NotFound is one answer of "no such session". That alone does not
+ * mean it ended: a server in the middle of a restart can say the same.
+ * lib/watch.ts decides. Other failures are thrown.
  */
-export async function fetchSession(kind: Kind, id: string): Promise<Session | undefined> {
+export async function lookupSession(kind: Kind, id: string, now = Date.now()): Promise<Session | NotFound> {
   switch (kind) {
     case 'jupyter': {
       let inst: JupyterInstance;
       try {
         inst = await api.jupyter.get(id);
       } catch (e) {
-        if (e instanceof ApiError && e.status === 404) return undefined;
+        const nf = notFound(e);
+        if (nf) return nf;
         throw e;
       }
-      const s = await settleHold(fromJupyter(inst));
+      const s = await settleHold(fromJupyter(inst), now);
       if (s.phase === 'running' && s.proxyPath) {
         s.phase = (await api.jupyter.ready(s.proxyPath)) ? 'ready' : 'starting';
       }
@@ -481,21 +526,30 @@ export async function fetchSession(kind: Kind, id: string): Promise<Session | un
       try {
         app = await api.apps.get(id);
       } catch (e) {
-        if (e instanceof ApiError && e.status === 404) return undefined;
+        const nf = notFound(e);
+        if (nf) return nf;
         throw e;
       }
       const found = fromApp(app);
-      if (!found) return undefined;
-      const s = await settleHold(found);
+      if (!found) return { notFound: true, fromApi: true };
+      const s = await settleHold(found, now);
       // This call probes, so "running" here means the server answers.
       if (s.phase === 'running') s.phase = 'ready';
       return s;
     }
     case 'terminal': {
       // No route reads one terminal; the list is the caller's own and short.
-      const t = (await api.terminals.list()).find((x) => x.job_id === id);
-      if (!t) return undefined;
-      const s = await settleHold(fromTerminal(t));
+      let terms: TerminalSummary[];
+      try {
+        terms = await api.terminals.list();
+      } catch (e) {
+        const nf = notFound(e);
+        if (nf) return nf;
+        throw e;
+      }
+      const t = terms.find((x) => x.job_id === id);
+      if (!t) return { notFound: true, fromApi: true };
+      const s = await settleHold(fromTerminal(t), now);
       // A running terminal is attachable at once: there is no server in
       // it to wait for. It also ends about two minutes after nobody is
       // attached, which is why the progress view opens it straight away.
@@ -503,6 +557,12 @@ export async function fetchSession(kind: Kind, id: string): Promise<Session | un
       return s;
     }
   }
+}
+
+/** lookupSession, with "not found" as undefined. */
+export async function fetchSession(kind: Kind, id: string, now = Date.now()): Promise<Session | undefined> {
+  const r = await lookupSession(kind, id, now);
+  return isNotFoundResult(r) ? undefined : r;
 }
 
 /**

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { phaseClass, phaseText } from './describe';
-import { fromApp, fromTerminal, type Session } from './sessions';
+import { SPOOL_STUCK, fromApp, fromTerminal, type Session } from './sessions';
 
 const NOW = Date.parse('2026-12-14T12:00:00Z');
 
@@ -25,6 +25,11 @@ describe('a session sending its files', () => {
     const s = fromApp({ id: 'a1', type: 'desktop', job_id: '1.0', state: 'held', detail: 'Over memory' })!;
     expect(phaseText(s, NOW)).toBe('Held: Over memory');
     expect(phaseClass(s)).toBe('status-err');
+  });
+
+  it('files that never arrived read as a hold, in plain words', () => {
+    const s: Session = { kind: 'vscode', id: 'a1', phase: 'held', holdCode: 16, detail: SPOOL_STUCK };
+    expect(phaseText(s, NOW)).toBe('Held: The session’s files never finished uploading.');
   });
 
   it('an ordinary submit is just submitted', () => {

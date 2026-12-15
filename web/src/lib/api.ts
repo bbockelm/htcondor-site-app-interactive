@@ -35,6 +35,11 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /**
+     * The body was the API's own JSON error. A 404 from an ingress or a
+     * proxy in front of the server comes as HTML or plain text instead.
+     */
+    public fromApi = false,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -43,13 +48,18 @@ export class ApiError extends Error {
 
 async function errorFrom(res: Response): Promise<ApiError> {
   let detail = res.statusText || `HTTP ${res.status}`;
+  let fromApi = false;
   try {
-    const body = (await res.json()) as { message?: string; error?: string };
-    detail = body.message ?? body.error ?? detail;
+    const body = (await res.json()) as { message?: string; error?: string } | null;
+    const said = body?.message ?? body?.error;
+    if (typeof said === 'string') {
+      detail = said;
+      fromApi = true;
+    }
   } catch {
     /* not JSON; statusText is the best we have */
   }
-  return new ApiError(res.status, detail);
+  return new ApiError(res.status, detail, fromApi);
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {

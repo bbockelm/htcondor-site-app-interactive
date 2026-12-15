@@ -196,7 +196,9 @@ export function Progress({
         </div>
       ) : phase === 'ended' ? (
         <div className="notice" role="status" data-testid="ended">
-          This session has ended. It may have been stopped, or reached its time limit.
+          {w.known
+            ? 'This session has ended. It may have been stopped, or reached its time limit.'
+            : 'There is no such session here. It may have ended, or the link may be old.'}
         </div>
       ) : (
         <ol className="steps" data-testid="steps">

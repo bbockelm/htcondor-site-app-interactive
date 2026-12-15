@@ -337,6 +337,17 @@ test('a restart of the server does not end a session', async ({ page }) => {
   await expect(row).toHaveCount(1);
 });
 
+test('an old or mistyped progress link says there is no such session, quickly', async ({ page }) => {
+  const kinds = (await offered(page)) ?? ['jupyter', 'vscode', 'terminal'];
+  const kind = ['vscode', 'jupyter', 'terminal'].find((k) => kinds.includes(k))!;
+  const id = kind === 'terminal' ? '999999.0' : 'no-such-session';
+  await page.goto(`${APP_URL}?session=${kind}:${id}`);
+  await expect(page.getByTestId('ended')).toHaveText(
+    'There is no such session here. It may have ended, or the link may be old.',
+    { timeout: 15_000 },
+  );
+});
+
 test('a refusal from the server is shown in its own words', async ({ page }) => {
   await page.route('**/api/v1/interactive/terminal', (route) =>
     route.request().method() === 'POST'

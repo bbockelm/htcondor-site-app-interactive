@@ -12,6 +12,8 @@ let root: Root;
 
 beforeEach(() => {
   vi.useFakeTimers({ now: Date.parse('2026-12-14T12:00:00Z') });
+  // No jitter: the waits below are counted out.
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
   localStorage.clear();
   container = document.createElement('div');
   document.body.append(container);
@@ -23,6 +25,7 @@ afterEach(() => {
   container.remove();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 const $ = (testid: string) => container.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
@@ -90,15 +93,35 @@ describe('the progress view through a restart of the server', () => {
   });
 });
 
+describe('the progress view of an old or mistyped link', () => {
+  it('says within seconds that there is no such session', async () => {
+    await show({ current: () => json({ error: 'app not found' }, 404) });
+    expect($('ended')).toBeNull();
+    await wait(6_000);
+    expect($('ended')?.textContent).toBe(
+      'There is no such session here. It may have ended, or the link may be old.',
+    );
+  });
+});
+
 describe('the progress view of a session sending its files', () => {
   it('reads as submitting, not as held', async () => {
     await show(
       { current: () => json(app({ state: 'held', detail: 'Spooling input data files' })) },
-      { JobStatus: 5, HoldReasonCode: 16 },
+      { JobStatus: 5, HoldReasonCode: 16, QDate: Date.now() / 1000 - 60 },
     );
     expect($('held')).toBeNull();
     expect($('progress-phase')?.textContent).toBe('Submitted. Sending the session’s files…');
     expect(container.querySelector('[aria-current="step"]')?.textContent).toMatch(/Submitted/);
+  });
+
+  it('shows files that never finished as a hold, with Stop', async () => {
+    await show(
+      { current: () => json(app({ state: 'held', detail: 'Spooling input data files' })) },
+      { JobStatus: 5, HoldReasonCode: 16, QDate: Date.now() / 1000 - 20 * 60 },
+    );
+    expect($('held')?.textContent).toMatch(/The session’s files never finished uploading\./);
+    expect(container.querySelector('.actions button')?.textContent).toMatch(/Stop/);
   });
 
   it('still shows a real hold, in the server’s words', async () => {

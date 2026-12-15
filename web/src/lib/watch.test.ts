@@ -146,13 +146,14 @@ describe('when the server does not answer', () => {
     let w: Watch = await seenWaiting(reply);
     expect(nextPollMs(w, 3_000)).toBe(3_000);
     const waits: number[] = [];
+    const noJitter = () => 0.5;
     for (const [i, status] of [502, 503, 500, 504, 502].entries()) {
       reply.current = () => json({ error: 'Bad Gateway' }, status);
       w = await pollSession(w, 'vscode', 'a1', at(3 + i * 10));
       expect(w.ended).toBe(false);
       expect(w.reconnecting).toBe(true);
       expect(w.error).toBeUndefined();
-      waits.push(nextPollMs(w, 3_000));
+      waits.push(nextPollMs(w, 3_000, noJitter));
     }
     expect(waits).toEqual([6_000, MAX_BACKOFF_MS, MAX_BACKOFF_MS, MAX_BACKOFF_MS, MAX_BACKOFF_MS]);
     expect(w.session?.phase).toBe('waiting');
@@ -200,5 +201,103 @@ describe('when the server does not answer', () => {
     expect(w.reconnecting).toBe(false);
     expect(w.error).toBe('not yours');
     expect(w.ended).toBe(false);
+  });
+});
+
+describe('a session nothing has shown: an old or mistyped link', () => {
+  const apiNotFound = () => json({ error: 'app not found' }, 404);
+  const htmlNotFound = () =>
+    new Response('<html><body>404 Not Found</body></html>', {
+      status: 404,
+      headers: { 'Content-Type': 'text/html' },
+    });
+
+  it("is gone after two of the API's own 404s a few seconds apart", async () => {
+    mockFetch({ 'GET /api/v1/apps/a1': apiNotFound });
+    let w = await pollSession(startWatch(), 'vscode', 'a1', at(0));
+    expect(w.ended).toBe(false);
+    w = await pollSession(w, 'vscode', 'a1', at(3));
+    expect(w.ended).toBe(true);
+  });
+
+  it('not when the two come less than three seconds apart', async () => {
+    mockFetch({ 'GET /api/v1/apps/a1': apiNotFound });
+    let w = await pollSession(startWatch(), 'vscode', 'a1', at(0));
+    w = await pollSession(w, 'vscode', 'a1', at(2));
+    expect(w.ended).toBe(false);
+  });
+
+  it('a terminal the API lists without it, likewise', async () => {
+    mockFetch({ 'GET /api/v1/interactive/terminal': () => json({ terminals: [] }) });
+    let w = await pollSession(startWatch(), 'terminal', '99.0', at(0));
+    w = await pollSession(w, 'terminal', '99.0', at(3));
+    expect(w.ended).toBe(true);
+  });
+
+  it('a 404 that is not the API’s (an ingress page) keeps the long rule', async () => {
+    mockFetch({ 'GET /api/v1/apps/a1': htmlNotFound });
+    let w = await pollSession(startWatch(), 'vscode', 'a1', at(0));
+    w = await pollSession(w, 'vscode', 'a1', at(3));
+    w = await pollSession(w, 'vscode', 'a1', at(6));
+    expect(w.ended).toBe(false);
+    w = await pollSession(w, 'vscode', 'a1', at(20));
+    expect(w.ended).toBe(true);
+  });
+
+  it('a session seen before keeps the long rule, even for the API’s own 404s', async () => {
+    const reply = { current: notFound };
+    appRoute(reply);
+    let w = await seenWaiting(reply);
+    reply.current = apiNotFound;
+    w = await pollSession(w, 'vscode', 'a1', at(3));
+    w = await pollSession(w, 'vscode', 'a1', at(6));
+    w = await pollSession(w, 'vscode', 'a1', at(9));
+    expect(w.ended).toBe(false);
+  });
+
+  it('a session just launched keeps the long rule, so a restart cannot end it', async () => {
+    let terms: TerminalSummary[] = [];
+    let status = 200;
+    mockFetch({
+      'GET /api/v1/interactive/terminal': () =>
+        status === 200 ? json({ terminals: terms }) : json({ error: 'restarting' }, status),
+    });
+    const launched = startWatch({ kind: 'terminal', id: '43.0', jobId: '43.0', phase: 'submitted' });
+    // The first read races the schedd; then the server restarts.
+    let w = await pollSession(launched, 'terminal', '43.0', at(0));
+    w = await pollSession(w, 'terminal', '43.0', at(3));
+    status = 503;
+    w = await pollSession(w, 'terminal', '43.0', at(9));
+    status = 502;
+    w = await pollSession(w, 'terminal', '43.0', at(19));
+    expect(w.ended).toBe(false);
+    status = 200;
+    terms = [terminal()];
+    w = await pollSession(w, 'terminal', '43.0', at(29));
+    expect(w.ended).toBe(false);
+    expect(w.session?.phase).toBe('waiting');
+  });
+
+  it('5xx for a link nothing has shown is a restart, not an end', async () => {
+    mockFetch({ 'GET /api/v1/apps/a1': () => json({ error: 'starting' }, 503) });
+    let w = await pollSession(startWatch(), 'vscode', 'a1', at(0));
+    for (const t of [6, 16, 26, 36]) w = await pollSession(w, 'vscode', 'a1', at(t));
+    expect(w.ended).toBe(false);
+    expect(w.reconnecting).toBe(true);
+  });
+});
+
+describe('jitter', () => {
+  it('moves a retry’s wait by up to a quarter either way, and not the usual interval', async () => {
+    const w: Watch = { ...startWatch(), failures: 3 };
+    expect(nextPollMs(w, 3_000, () => 0)).toBe(7_500);
+    expect(nextPollMs(w, 3_000, () => 1)).toBe(12_500);
+    expect(nextPollMs(startWatch(), 3_000, () => 0)).toBe(3_000);
+    const seen = new Set(Array.from({ length: 50 }, () => nextPollMs(w, 3_000)));
+    expect(seen.size).toBeGreaterThan(1);
+    for (const ms of seen) {
+      expect(ms).toBeGreaterThanOrEqual(7_500);
+      expect(ms).toBeLessThanOrEqual(12_500);
+    }
   });
 });

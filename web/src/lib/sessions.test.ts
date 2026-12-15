@@ -14,6 +14,7 @@ import {
   offeredKinds,
   openPath,
   stopSession,
+  SPOOL_STUCK,
   type Session,
 } from './sessions';
 import { json, mockFetch } from '../test/fetch';
@@ -301,16 +302,17 @@ describe('a hold for sending input files', () => {
     let code = 16;
     const calls = mockFetch({
       'GET /api/v1/apps/a1': () => json(app({ state: 'held', detail: 'Spooling input data files' })),
-      'GET /api/v1/jobs/42.0': () => json({ ClusterId: 42, JobStatus: 5, HoldReasonCode: code }),
+      'GET /api/v1/jobs/42.0': () =>
+        json({ ClusterId: 42, JobStatus: 5, HoldReasonCode: code, QDate: T / 1000 - 60 }),
     });
-    const s = await fetchSession('vscode', 'a1');
+    const s = await fetchSession('vscode', 'a1', T);
     expect(s?.phase).toBe('submitted');
     expect(s?.spooling).toBe(true);
     expect(s?.detail).toBeUndefined();
     expect(calls.map((c) => c.url)).toContain('/api/v1/jobs/42.0');
 
     code = 34;
-    const held = await fetchSession('vscode', 'a1');
+    const held = await fetchSession('vscode', 'a1', T);
     expect(held?.phase).toBe('held');
     expect(held?.detail).toBe('Spooling input data files');
   });
@@ -318,9 +320,9 @@ describe('a hold for sending input files', () => {
   it("asks the job too where an older server leaves the code out, and reads it in any case", async () => {
     mockFetch({
       'GET /api/v1/jupyter/instances/j1': () => json(jupyter({ job_status: 5, hold_reason: 'x' })),
-      'GET /api/v1/jobs/41.0': () => json({ holdreasoncode: '16' }),
+      'GET /api/v1/jobs/41.0': () => json({ holdreasoncode: '16', qdate: String(T / 1000 - 60) }),
     });
-    expect((await fetchSession('jupyter', 'j1'))?.phase).toBe('submitted');
+    expect((await fetchSession('jupyter', 'j1', T))?.phase).toBe('submitted');
   });
 
   it('does not ask the job when the summary already says why', async () => {
@@ -343,10 +345,10 @@ describe('a hold for sending input files', () => {
           ],
         }),
       'GET /api/v1/interactive/terminal': () => json({ terminals: [] }),
-      'GET /api/v1/jobs/50.0': () => json({ HoldReasonCode: 16 }),
-      'GET /api/v1/jobs/51.0': () => json({ HoldReasonCode: 34 }),
+      'GET /api/v1/jobs/50.0': () => json({ HoldReasonCode: 16, QDate: T / 1000 - 60 }),
+      'GET /api/v1/jobs/51.0': () => json({ HoldReasonCode: 34, QDate: T / 1000 - 60 }),
     });
-    const r = await listSessions();
+    const r = await listSessions(undefined, T);
     const byId = Object.fromEntries(r.sessions.map((s) => [s.id, s]));
     expect(byId.spool.phase).toBe('submitted');
     expect(byId.spool.spooling).toBe(true);
@@ -360,6 +362,76 @@ describe('a hold for sending input files', () => {
       'GET /api/v1/jobs/42.0': () => json({ error: 'Bad Gateway' }, 502),
     });
     await expect(fetchSession('vscode', 'a1')).rejects.toThrow('Bad Gateway');
+  });
+});
+
+describe('a hold for sending files that has gone on too long', () => {
+  const MIN = 60_000;
+  const secs = (ms: number) => Math.floor(ms / 1000);
+  const spoolingTerminal = (submittedAgo: number) =>
+    terminal({
+      job_status: 5,
+      hold_reason_code: 16,
+      hold_reason: 'Spooling input data files',
+      submitted_at: new Date(T - submittedAgo).toISOString(),
+    });
+
+  it('is still sending within fifteen minutes, without asking the job', async () => {
+    const calls = mockFetch({
+      'GET /api/v1/interactive/terminal': () => json({ terminals: [spoolingTerminal(14 * MIN)] }),
+    });
+    const s = await fetchSession('terminal', '43.0', T);
+    expect(s?.phase).toBe('submitted');
+    expect(s?.spooling).toBe(true);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('is held past fifteen minutes, in plain words', async () => {
+    mockFetch({
+      'GET /api/v1/interactive/terminal': () => json({ terminals: [spoolingTerminal(16 * MIN)] }),
+      'GET /api/v1/jobs/43.0': () => json({ HoldReasonCode: 16, QDate: secs(T - 16 * MIN) }),
+    });
+    const s = await fetchSession('terminal', '43.0', T);
+    expect(s?.phase).toBe('held');
+    expect(s?.spooling).toBeUndefined();
+    expect(s?.detail).toBe(SPOOL_STUCK);
+  });
+
+  it('counts from StageInStart when the job has it', async () => {
+    let stageIn = T - 5 * MIN;
+    mockFetch({
+      'GET /api/v1/interactive/terminal': () => json({ terminals: [spoolingTerminal(40 * MIN)] }),
+      'GET /api/v1/jobs/43.0': () =>
+        json({ HoldReasonCode: 16, QDate: secs(T - 40 * MIN), StageInStart: secs(stageIn) }),
+    });
+    expect((await fetchSession('terminal', '43.0', T))?.phase).toBe('submitted');
+    stageIn = T - 16 * MIN;
+    expect((await fetchSession('terminal', '43.0', T))?.detail).toBe(SPOOL_STUCK);
+  });
+
+  it("an app's, asked of its job, either side of the cutoff", async () => {
+    let qdate = secs(T - 14 * MIN);
+    mockFetch({
+      'GET /api/v1/apps/a1': () => json(app({ state: 'held', detail: 'Spooling input data files' })),
+      'GET /api/v1/jobs/42.0': () => json({ HoldReasonCode: 16, QDate: qdate }),
+    });
+    expect((await fetchSession('vscode', 'a1', T))?.phase).toBe('submitted');
+    qdate = secs(T - 16 * MIN);
+    const held = await fetchSession('vscode', 'a1', T);
+    expect(held?.phase).toBe('held');
+    expect(held?.detail).toBe(SPOOL_STUCK);
+  });
+
+  it('reads the same in the list', async () => {
+    mockFetch({
+      'GET /api/v1/jupyter/instances': () => json({ instances: [] }),
+      'GET /api/v1/apps': () => json({ apps: [] }),
+      'GET /api/v1/interactive/terminal': () => json({ terminals: [spoolingTerminal(30 * MIN)] }),
+      'GET /api/v1/jobs/43.0': () => json({ HoldReasonCode: 16, QDate: secs(T - 30 * MIN) }),
+    });
+    const [s] = (await listSessions(undefined, T)).sessions;
+    expect(s.phase).toBe('held');
+    expect(s.detail).toBe(SPOOL_STUCK);
   });
 });
 
