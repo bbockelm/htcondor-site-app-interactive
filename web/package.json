@@ -1,5 +1,5 @@
 {
-  "name": "htcondor-site-app",
+  "name": "htcondor-site-app-interactive",
   "private": true,
   "type": "module",
   "scripts": {
