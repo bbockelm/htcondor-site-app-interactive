@@ -3,7 +3,7 @@
 A site app for an HTCondor access point that gives people one place to start and get back to interactive sessions — JupyterLab, VS Code, a desktop, a terminal — in the spirit of a JupyterHub front page.
 
 - **Your sessions:** every running or pending session of yours, of every kind, newest first: waiting for a slot (and for how long), starting, running, or held (and why). **Open** goes to the session; **Stop** ends it, after asking.
-- **Start a session:** choose the app (only those this access point offers), then one of the profiles your site set up for it, or **Custom** to pick the image and resources yourself.
+- **Start a session:** choose the app (only those this access point offers), then one of the profiles your site set up for it, or **Custom** to pick the image and resources yourself. A name is optional and shows in the list.
 - **Progress:** after starting, a page follows it from submitted to waiting for a slot to starting to ready, then offers **Open**.
 
 Opening a session opens a new tab at the access point's own page for it (`/interactive/jupyter/<id>`, `/interactive/vscode/<id>`, `/interactive/desktop/<id>`, `/interactive/terminal/<job>`), full-frame (`?frame=full`), which hosts the viewer. This app holds no viewer of its own. Each session's job links to its page in the console (`/jobs/<cluster.proc>`).
@@ -107,6 +107,7 @@ A bundle nobody has named groups for is not served at all. Publishing a GitHub r
 
 - Its profiles, from `GET /api/v1/interactive/profiles`, where it has them (see [Profiles](#profiles)).
 - The interactive apps it offers, from `GET /api/v1/auth/me` (`interactive`). A server too old to report this is taken to offer JupyterLab, VS Code and terminals, which is what such servers did.
+- Session names need a server that stores `display_name`. An older one refuses the field on JupyterLab and terminals; the app starts the session without it, says so, and shows the name in that browser only.
 - Desktops need a server with the `desktop` app type and the console page `/interactive/desktop/<id>`. Against an older server they are simply not offered.
 - The same session limits, images and policy as the console: everything goes through the same API routes, so the operator's defaults and overrides apply.
 

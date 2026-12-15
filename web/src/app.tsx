@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './lib/api';
 import { app, siteProvidesNavigation, type Identity } from './lib/htcondor';
-import { rememberLabel } from './lib/labels';
+import { rememberLabel, rememberName } from './lib/labels';
 import { usePolling } from './lib/poll';
 import { loadProfileState, type ProfileState } from './lib/profileSource';
 import { parseRoute, routeUrl, type Route } from './lib/route';
@@ -33,8 +33,9 @@ export function App() {
   const [profiles, setProfiles] = useState<ProfileState | null>(null);
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.search));
   // The session a launch just returned, handed to the progress view so
-  // its first paint says something.
+  // its first paint says something; and whether its name was refused.
   const [launched, setLaunched] = useState<Session | undefined>();
+  const [nameNotSaved, setNameNotSaved] = useState(false);
 
   useEffect(() => {
     api
@@ -47,8 +48,9 @@ export function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  const go = useCallback((r: Route, initial?: Session) => {
+  const go = useCallback((r: Route, initial?: Session, notSaved = false) => {
     setLaunched(initial);
+    setNameNotSaved(notSaved);
     window.history.pushState(null, '', routeUrl(r));
     setRoute(r);
     window.scrollTo(0, 0);
@@ -56,9 +58,12 @@ export function App() {
 
   const onLaunch = useCallback(
     async (spec: LaunchSpec, label: string) => {
-      const s = await launch(spec);
+      const { session: s, nameNotSaved: notSaved } = await launch(spec);
       rememberLabel(sessionKey(s), label);
-      go({ view: 'progress', kind: s.kind, id: s.id }, s);
+      // Kept here as well, so this browser shows it whatever the server did with it.
+      const name = spec.display_name?.trim();
+      if (name) rememberName(sessionKey(s), name);
+      go({ view: 'progress', kind: s.kind, id: s.id }, s, notSaved);
     },
     [go],
   );
@@ -87,6 +92,7 @@ export function App() {
           kind={route.kind}
           id={route.id}
           initial={launched}
+          nameNotSaved={nameNotSaved}
           onDone={() => go({ view: 'home' })}
         />
       ) : (

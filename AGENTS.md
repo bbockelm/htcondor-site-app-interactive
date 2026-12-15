@@ -37,6 +37,8 @@ The app talks to the HTCondor HTTP API at `/api/v1/*` on its own origin. Every c
 
 **Open is a new tab, and only ever a click.** Open goes to `consolePath(s) + '?frame=full'` with `target="_blank"`: the console's page without its navigation (servers that do not know `frame=full` show the ordinary page). Nothing opens a tab by itself, because a tab opened without a user gesture is a blocked popup; a ready session gets the focus on its Open button and a "Ready:" tab title instead.
 
+**A name is `display_name`, and older servers refuse it.** Newer servers take an optional `display_name` on all three create routes and report it in list and get responses. `/jupyter/instances` and `/interactive/terminal` on older servers reject unknown fields with a 400 naming the field, so `launch` sends it only when there is one and, on that refusal, creates once more without it (`createNamed`). `/apps` drops it silently instead. Either way the browser keeps the name locally (`lib/labels.ts`), so the person who named it still sees it.
+
 **Authentication is already done.** Same origin, session cookie, `credentials: 'include'`. A 401 means the session expired; `api.ts` redirects to `/login`.
 
 ## Profiles

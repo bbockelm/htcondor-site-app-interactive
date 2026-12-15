@@ -227,4 +227,32 @@ describe('the Start form', () => {
       expect($('profile-custom')).not.toBeNull();
     });
   });
+
+  describe('a name', () => {
+    it('goes with the launch when given, trimmed, and not otherwise', async () => {
+      const onLaunch = vi.fn<(spec: LaunchSpec, label: string) => Promise<void>>(async () => {});
+      render(['jupyter'], onLaunch);
+      await submit();
+      expect(onLaunch.mock.calls[0][0]).not.toHaveProperty('display_name');
+      type($<HTMLInputElement>('name')!, '  thesis plots ');
+      await submit();
+      expect(onLaunch.mock.calls[1][0]).toMatchObject({ display_name: 'thesis plots' });
+    });
+
+    it('is refused, by its field, when too long or holding a line break', async () => {
+      const onLaunch = vi.fn(async () => {});
+      render(['jupyter'], onLaunch);
+      const name = $<HTMLInputElement>('name')!;
+      type(name, 'x'.repeat(101));
+      await submit();
+      expect(onLaunch).not.toHaveBeenCalled();
+      expect(name.getAttribute('aria-invalid')).toBe('true');
+      type(name, 'a\tb');
+      await submit();
+      expect(onLaunch).not.toHaveBeenCalled();
+      type(name, 'x'.repeat(100));
+      await submit();
+      expect(onLaunch).toHaveBeenCalledTimes(1);
+    });
+  });
 });

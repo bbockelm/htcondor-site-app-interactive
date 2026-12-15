@@ -1,5 +1,5 @@
 import { formatWhen } from '../lib/format';
-import { phaseClass, phaseText, sessionTitle } from '../lib/describe';
+import { phaseClass, phaseText, sessionKindLabel, sessionName, sessionTitle } from '../lib/describe';
 import { routeUrl } from '../lib/route';
 import { openPath, sessionKey, type Session } from '../lib/sessions';
 import { JobLink } from './JobLink';
@@ -40,6 +40,7 @@ export function SessionList({
               </span>
               <span className="meta">
                 {[
+                  sessionName(s) && sessionKindLabel(s),
                   when && <>Started {when}</>,
                   s.jobId && <JobLink jobId={s.jobId} />,
                   s.image && <span className="image">{s.image}</span>,

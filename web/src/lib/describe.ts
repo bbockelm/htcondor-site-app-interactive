@@ -1,12 +1,27 @@
 // Sessions in words.
 
 import { formatDuration } from './format';
-import { labelFor } from './labels';
+import { labelFor, nameFor } from './labels';
 import { KIND_INFO, sessionKey, type Session } from './sessions';
 
+/** The name the user gave it: the server's, else the one this browser kept. */
+export function sessionName(s: Session): string | undefined {
+  return s.displayName ?? nameFor(sessionKey(s));
+}
+
 /** "QGIS desktop" if this browser started it from that profile, else "Desktop". */
+export function sessionKindLabel(s: Session): string {
+  return labelFor(sessionKey(s)) ?? KIND_INFO[s.kind].title;
+}
+
+/**
+ * What a session is called: its name, where it has one; else the
+ * profile it came from, or its kind.
+ */
 export function sessionTitle(s: Session): string {
-  const label = labelFor(sessionKey(s)) ?? KIND_INFO[s.kind].title;
+  const name = sessionName(s);
+  if (name) return name;
+  const label = sessionKindLabel(s);
   return s.name ? `${label} “${s.name}”` : label;
 }
 

@@ -366,7 +366,7 @@ describe('starting a session', () => {
         json({ instance_id: 'j8', cluster_id: '81', proxy_path: '/api/v1/jupyter/instances/j8/proxy/' }, 201),
     });
     await launch({ kind: 'desktop', profile: 'qgis' });
-    const j = await launch({ kind: 'jupyter', profile: 'lab' });
+    const { session: j } = await launch({ kind: 'jupyter', profile: 'lab' });
     expect(calls.map((c) => c.init?.body)).toEqual([
       '{"type":"desktop","profile":"qgis"}',
       '{"profile":"lab"}',
@@ -382,16 +382,104 @@ describe('starting a session', () => {
       'POST /api/v1/interactive/terminal': () =>
         json({ instance_id: 't7', cluster_id: 72, proc_id: 0, job_id: '72.0', batch_name: 'b' }, 201),
     });
-    const j = await launch({ kind: 'jupyter', cpus: 2, memory_mb: 4096, disk_mb: 4096 });
+    const { session: j } = await launch({ kind: 'jupyter', cpus: 2, memory_mb: 4096, disk_mb: 4096 });
     expect([j.id, j.jobId]).toEqual(['j7', '70.0']);
-    const d = await launch({ kind: 'desktop', image: 'x.sif', cpus: 2, memory_mb: 8192, disk_mb: 30000 });
+    const { session: d } = await launch({
+      kind: 'desktop',
+      image: 'x.sif',
+      cpus: 2,
+      memory_mb: 8192,
+      disk_mb: 30000,
+    });
     expect([d.kind, d.id, d.jobId]).toEqual(['desktop', 'd7', '71.0']);
-    const t = await launch({ kind: 'terminal', cpus: 1, memory_mb: 1024, disk_mb: 8192 });
+    const { session: t } = await launch({ kind: 'terminal', cpus: 1, memory_mb: 1024, disk_mb: 8192 });
     expect([t.id, t.jobId]).toEqual(['72.0', '72.0']);
     expect(calls.map((c) => c.body)).toEqual([
       { cpus: 2, memory_mb: 4096, disk_mb: 4096 },
       { type: 'desktop', image: 'x.sif', cpus: 2, memory_mb: 8192, disk_mb: 30000 },
       { cpus: 1, memory_mb: 1024, disk_mb: 8192 },
     ]);
+  });
+});
+
+describe('naming a session', () => {
+  const unknownField = () => json({ error: 'invalid JSON: json: unknown field "display_name"' }, 400);
+
+  it('sends a name only when there is one, trimmed', () => {
+    const named = launchRequest({ kind: 'jupyter', profile: 'lab', display_name: '  thesis plots ' });
+    expect(named.body).toEqual({ profile: 'lab', display_name: 'thesis plots' });
+    expect(launchRequest({ kind: 'jupyter', profile: 'lab', display_name: '   ' }).body).toEqual({
+      profile: 'lab',
+    });
+    const app = launchRequest({ kind: 'desktop', cpus: 1, memory_mb: 1, disk_mb: 1, display_name: 'maps' });
+    expect(app.body.display_name).toBe('maps');
+    const term = launchRequest({ kind: 'terminal', cpus: 1, memory_mb: 1, disk_mb: 1 });
+    expect(term.body).not.toHaveProperty('display_name');
+  });
+
+  it('reads the name each family reports, and none where there is none', () => {
+    expect(fromJupyter(jupyter({ display_name: 'a' })).displayName).toBe('a');
+    expect(fromApp(app({ display_name: 'b' }))?.displayName).toBe('b');
+    expect(fromTerminal(terminal({ display_name: 'c' })).displayName).toBe('c');
+    expect(fromJupyter(jupyter()).displayName).toBeUndefined();
+    expect(fromApp(app({ display_name: '' }))?.displayName).toBeUndefined();
+  });
+
+  it('keeps the session when an older server refuses the name: once more, without it', async () => {
+    const calls = mockFetch({
+      'POST /api/v1/jupyter/instances': (init) =>
+        String(init?.body).includes('display_name')
+          ? unknownField()
+          : json({ instance_id: 'j9', cluster_id: '90', proxy_path: '/p/' }, 201),
+    });
+    const r = await launch({ kind: 'jupyter', profile: 'lab', display_name: 'thesis' });
+    expect(calls.map((c) => c.body)).toEqual([{ profile: 'lab', display_name: 'thesis' }, { profile: 'lab' }]);
+    expect(r.nameNotSaved).toBe(true);
+    expect(r.session.id).toBe('j9');
+    expect(r.session.displayName).toBeUndefined();
+  });
+
+  it('does the same for a terminal', async () => {
+    const calls = mockFetch({
+      'POST /api/v1/interactive/terminal': (init) =>
+        String(init?.body).includes('display_name')
+          ? unknownField()
+          : json({ instance_id: 't9', cluster_id: 91, proc_id: 0, job_id: '91.0', batch_name: 'b' }, 201),
+    });
+    const r = await launch({ kind: 'terminal', cpus: 1, memory_mb: 1024, disk_mb: 8192, display_name: 'x' });
+    expect(calls).toHaveLength(2);
+    expect(r).toMatchObject({ nameNotSaved: true, session: { id: '91.0' } });
+  });
+
+  it('retries only a refusal of the name, and only once', async () => {
+    let calls = mockFetch({
+      'POST /api/v1/jupyter/instances': () => json({ error: 'cpus must be between 1 and 64' }, 400),
+    });
+    await expect(launch({ kind: 'jupyter', profile: 'lab', display_name: 'n' })).rejects.toThrow('cpus');
+    expect(calls).toHaveLength(1);
+    // Refused again without the name: that refusal is the one shown.
+    calls = mockFetch({
+      'POST /api/v1/jupyter/instances': (init) =>
+        String(init?.body).includes('display_name')
+          ? unknownField()
+          : json({ error: 'JupyterLab sessions are not offered' }, 503),
+    });
+    await expect(launch({ kind: 'jupyter', profile: 'lab', display_name: 'n' })).rejects.toThrow(
+      'not offered',
+    );
+    expect(calls).toHaveLength(2);
+    // No name asked for: a 400 that happens to mention the field is not retried.
+    calls = mockFetch({ 'POST /api/v1/jupyter/instances': () => unknownField() });
+    await expect(launch({ kind: 'jupyter', profile: 'lab' })).rejects.toThrow('display_name');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('reports a stored name as saved', async () => {
+    mockFetch({
+      'POST /api/v1/apps': () => json(app({ id: 'd5', type: 'desktop', display_name: 'maps' }), 201),
+    });
+    const r = await launch({ kind: 'desktop', profile: 'qgis', display_name: 'maps' });
+    expect(r.nameNotSaved).toBe(false);
+    expect(r.session.displayName).toBe('maps');
   });
 });

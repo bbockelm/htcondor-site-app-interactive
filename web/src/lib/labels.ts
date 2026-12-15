@@ -1,35 +1,36 @@
-// Which profile a session was started from.
+// What this browser remembers about its sessions.
 //
-// The server does not know: a profile is this app's idea, and what
-// reaches the API is an image and some numbers. So the label is kept in
-// this browser's storage, keyed by session, and a session started
-// elsewhere -- the console, another browser -- is shown by its kind.
-// Nothing in here is secret or needed; losing it costs a nicer name.
+// Which profile a session was started from: the server does not know --
+// a profile is this app's idea, and what reaches the API is an image and
+// some numbers. And the name the user gave it, for a server too old to
+// store one. Both are kept in this browser's storage, keyed by session,
+// and a session started elsewhere -- the console, another browser -- is
+// shown by what the server says. Nothing in here is secret or needed;
+// losing it costs a nicer name.
 
-const KEY = 'htcondor-interactive-labels';
 // Bounded, so a browser used for a year does not grow it forever.
 const MAX = 100;
 
-type Labels = Record<string, string>;
+type Memo = Record<string, unknown>;
 
-function read(storage: Storage | undefined): Labels {
+function read(key: string, storage: Storage | undefined): Memo {
   try {
-    const v = JSON.parse(storage?.getItem(KEY) ?? '{}') as unknown;
-    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Labels) : {};
+    const v = JSON.parse(storage?.getItem(key) ?? '{}') as unknown;
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Memo) : {};
   } catch {
     return {};
   }
 }
 
-function write(storage: Storage | undefined, labels: Labels): void {
+function write(key: string, storage: Storage | undefined, memo: Memo): void {
   try {
-    storage?.setItem(KEY, JSON.stringify(labels));
+    storage?.setItem(key, JSON.stringify(memo));
   } catch {
-    /* storage full or refused: the label was a nicety */
+    /* storage full or refused: this was a nicety */
   }
 }
 
-function defaultStorage(): Storage | undefined {
+export function defaultStorage(): Storage | undefined {
   try {
     return window.localStorage;
   } catch {
@@ -37,16 +38,38 @@ function defaultStorage(): Storage | undefined {
   }
 }
 
-export function rememberLabel(key: string, label: string, storage = defaultStorage()): void {
-  const labels = read(storage);
-  delete labels[key];
-  labels[key] = label;
-  const keys = Object.keys(labels);
-  for (const k of keys.slice(0, Math.max(0, keys.length - MAX))) delete labels[k];
-  write(storage, labels);
+/** Remember one value per session under `key`, newest last, at most MAX of them. */
+export function remember(key: string, session: string, value: unknown, storage = defaultStorage()): void {
+  const memo = read(key, storage);
+  delete memo[session];
+  memo[session] = value;
+  const keys = Object.keys(memo);
+  for (const k of keys.slice(0, Math.max(0, keys.length - MAX))) delete memo[k];
+  write(key, storage, memo);
 }
 
-export function labelFor(key: string, storage = defaultStorage()): string | undefined {
-  const v = read(storage)[key];
+export function recall(key: string, session: string, storage = defaultStorage()): unknown {
+  return read(key, storage)[session];
+}
+
+const LABELS = 'htcondor-interactive-labels';
+const NAMES = 'htcondor-interactive-names';
+
+export function rememberLabel(session: string, label: string, storage = defaultStorage()): void {
+  remember(LABELS, session, label, storage);
+}
+
+export function labelFor(session: string, storage = defaultStorage()): string | undefined {
+  const v = recall(LABELS, session, storage);
   return typeof v === 'string' ? v : undefined;
+}
+
+/** The name the user gave a session here, for when the server could not keep it. */
+export function rememberName(session: string, name: string, storage = defaultStorage()): void {
+  remember(NAMES, session, name, storage);
+}
+
+export function nameFor(session: string, storage = defaultStorage()): string | undefined {
+  const v = recall(NAMES, session, storage);
+  return typeof v === 'string' && v ? v : undefined;
 }

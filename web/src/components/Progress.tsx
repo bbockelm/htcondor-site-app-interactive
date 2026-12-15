@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatElapsed } from '../lib/format';
-import { sessionTitle } from '../lib/describe';
+import { sessionKindLabel, sessionName, sessionTitle } from '../lib/describe';
 import { usePolling } from '../lib/poll';
 import { routeUrl } from '../lib/route';
 import {
@@ -39,12 +39,15 @@ export function Progress({
   kind,
   id,
   initial,
+  nameNotSaved,
   onDone,
 }: {
   kind: Kind;
   id: string;
   /** What the launch returned, so the first paint is not a blank. */
   initial?: Session;
+  /** The user named it, and this server could not store the name. */
+  nameNotSaved?: boolean;
   /** Back to the list. */
   onDone: () => void;
 }) {
@@ -120,9 +123,15 @@ export function Progress({
         </a>
       </p>
       <h2 id="progress-h">{ready ? `${title} is ready` : `Starting ${title}`}</h2>
-      {session?.jobId && (
-        <p className="meta">
-          <JobLink jobId={session.jobId} />
+      {session && (
+        <p className="meta" data-testid="progress-meta">
+          {sessionName(session) && <>{sessionKindLabel(session)} · </>}
+          {session.jobId ? <JobLink jobId={session.jobId} /> : 'Not in the queue yet'}
+        </p>
+      )}
+      {nameNotSaved && (
+        <p className="notice" data-testid="name-not-saved">
+          This access point could not save the name, so only this browser will show it.
         </p>
       )}
 

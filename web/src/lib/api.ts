@@ -120,9 +120,13 @@ export interface JupyterInstance {
   job_current_start_executing_date?: number;
   hold_reason_code?: number;
   hold_reason?: string;
+  /** What the user called it. Newer servers only. */
+  display_name?: string;
 }
 
 export interface JupyterCreateRequest {
+  /** Newer servers only: an older one refuses the request (it rejects unknown fields). */
+  display_name?: string;
   image?: string;
   cpus: number;
   memory_mb: number;
@@ -161,6 +165,8 @@ export interface AppSummary {
   url?: string;
   /** QDate, in seconds. */
   submitted?: number;
+  /** What the user called it. Newer servers only. */
+  display_name?: string;
 }
 
 /**
@@ -173,6 +179,8 @@ export interface AppSummary {
  */
 export interface AppCreateRequest {
   type: string;
+  /** Newer servers only. An older one drops it without a word, as it does any field it does not know. */
+  display_name?: string;
   image?: string;
   cpus: number;
   memory_mb: number;
@@ -200,9 +208,13 @@ export interface TerminalSummary {
   /** "terminal" from a browser, "session" for a named one from ssh or MCP. */
   kind: string;
   name?: string;
+  /** What the user called it. Newer servers only. */
+  display_name?: string;
 }
 
 export interface TerminalCreateRequest {
+  /** Newer servers only: an older one refuses the request (it rejects unknown fields). */
+  display_name?: string;
   cpus: number;
   memory_mb: number;
   disk_mb: number;

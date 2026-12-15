@@ -11,7 +11,7 @@ import {
   type Profile,
   type ProfileConfig,
 } from '../lib/profiles';
-import { KIND_INFO, type Kind, type LaunchSpec } from '../lib/sessions';
+import { KIND_INFO, displayNameError, type Kind, type LaunchSpec } from '../lib/sessions';
 
 const CUSTOM = '__custom__';
 
@@ -42,6 +42,7 @@ export function StartForm({
       ? CUSTOM
       : (profiles.find((p) => p.id === choice)?.id ?? profiles[0]?.id ?? CUSTOM);
   const [custom, setCustom] = useState<Partial<Record<Kind, CustomFields>>>({});
+  const [name, setName] = useState('');
   const [showErrors, setShowErrors] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +63,7 @@ export function StartForm({
   const fields = custom[current] ?? customDefaults(current, config);
   const parsed = chosen === CUSTOM ? parseCustom(current, fields) : undefined;
   const fieldErrors: FieldErrors = (showErrors && parsed?.errors) || {};
+  const nameError = showErrors ? displayNameError(name) : undefined;
   const profile = profiles.find((p) => p.id === chosen);
   const info = KIND_INFO[current];
 
@@ -73,17 +75,18 @@ export function StartForm({
     setError(null);
     let spec: LaunchSpec;
     let label: string;
+    if (displayNameError(name) || (chosen === CUSTOM && !parsed?.spec)) {
+      setShowErrors(true);
+      return;
+    }
     if (chosen === CUSTOM) {
-      if (!parsed?.spec) {
-        setShowErrors(true);
-        return;
-      }
-      spec = parsed.spec;
+      spec = parsed!.spec!;
       label = `${info.title} (custom)`;
     } else {
       spec = profileSpec(profile!);
       label = profile!.label;
     }
+    if (name.trim()) spec = { ...spec, display_name: name.trim() };
     setBusy(true);
     try {
       await onLaunch(spec, label);
@@ -210,6 +213,17 @@ export function StartForm({
           </div>
         </fieldset>
       )}
+
+      <TextField
+        id={`${uid}-name`}
+        label="Name (optional)"
+        hint="To tell your sessions apart."
+        value={name}
+        error={nameError}
+        onChange={setName}
+        wide
+        testid="name"
+      />
 
       <div className="submit-row">
         <button type="submit" disabled={busy} data-testid="start">

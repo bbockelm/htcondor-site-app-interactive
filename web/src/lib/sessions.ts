@@ -20,6 +20,7 @@ import { KINDS, isKind, type Kind, type LaunchSpec } from './kinds';
 export {
   KINDS,
   KIND_INFO,
+  displayNameError,
   isKind,
   type Kind,
   type LaunchSpec,
@@ -73,6 +74,8 @@ export interface Session {
   /** When it was submitted, in milliseconds. */
   submittedAt?: number;
   image?: string;
+  /** What the user called it, where the server stored a name. */
+  displayName?: string;
   /** A named terminal session's name. */
   name?: string;
   /** JupyterLab only: where the readiness probe goes. */
@@ -135,6 +138,7 @@ export function fromJupyter(j: JupyterInstance): Session {
     detail: phase === 'held' ? j.hold_reason : undefined,
     submittedAt: parseTime(j.created_at),
     image: j.image,
+    displayName: j.display_name || undefined,
     proxyPath: j.proxy_path,
   };
 }
@@ -172,6 +176,7 @@ export function fromApp(a: AppSummary): Session | undefined {
     phase,
     detail: phase === 'held' ? a.detail : undefined,
     submittedAt: a.submitted ? a.submitted * 1000 : undefined,
+    displayName: a.display_name || undefined,
   };
 }
 
@@ -183,6 +188,7 @@ export function fromTerminal(t: TerminalSummary): Session {
     phase: jobPhase(t.job_status, t.job_current_start_executing_date, t.hold_reason_code),
     detail: t.hold_reason,
     submittedAt: parseTime(t.submitted_at),
+    displayName: t.display_name || undefined,
     name: t.kind === 'session' ? t.name : undefined,
   };
 }
@@ -344,18 +350,24 @@ export async function fetchSession(kind: Kind, id: string): Promise<Session | un
  * A server profile is named and nothing else is sent: the server fills
  * in the image and resources and answers 400 if they come along too.
  * The apps route still gets `type`, which is how it tells a desktop
- * from VS Code.
+ * from VS Code. A name goes only when there is one: older servers
+ * refuse a field they do not know on two of the three routes.
  */
 export function launchRequest(spec: LaunchSpec): { path: string; body: Record<string, unknown> } {
+  const name = spec.display_name?.trim() || undefined;
+  const named = name ? { display_name: name } : {};
   if (spec.profile !== undefined) {
     switch (spec.kind) {
       case 'jupyter':
-        return { path: '/jupyter/instances', body: { profile: spec.profile } };
+        return { path: '/jupyter/instances', body: { profile: spec.profile, ...named } };
       case 'vscode':
       case 'desktop':
-        return { path: '/apps', body: { type: APP_TYPE[spec.kind], profile: spec.profile } };
+        return {
+          path: '/apps',
+          body: { type: APP_TYPE[spec.kind], profile: spec.profile, ...named },
+        };
       case 'terminal':
-        return { path: '/interactive/terminal', body: { profile: spec.profile } };
+        return { path: '/interactive/terminal', body: { profile: spec.profile, ...named } };
     }
   }
   const image = spec.image?.trim() || undefined;
@@ -364,26 +376,69 @@ export function launchRequest(spec: LaunchSpec): { path: string; body: Record<st
   const res = { cpus: spec.cpus, memory_mb: spec.memory_mb, disk_mb: spec.disk_mb };
   switch (spec.kind) {
     case 'jupyter':
-      return { path: '/jupyter/instances', body: { image, ...res, gpus, submit_lines: lines } };
+      return {
+        path: '/jupyter/instances',
+        body: { ...named, image, ...res, gpus, submit_lines: lines },
+      };
     case 'vscode':
     case 'desktop':
       return {
         path: '/apps',
-        body: { type: APP_TYPE[spec.kind], image, ...res, submit_lines: lines },
+        body: { type: APP_TYPE[spec.kind], ...named, image, ...res, submit_lines: lines },
       };
     case 'terminal':
-      return { path: '/interactive/terminal', body: { ...res, gpus, submit_lines: lines } };
+      return { path: '/interactive/terminal', body: { ...named, ...res, gpus, submit_lines: lines } };
   }
 }
 
-/** Start a session. Resolves to what the progress view watches. */
-export async function launch(spec: LaunchSpec): Promise<Session> {
+/**
+ * Whether a refusal is an older server objecting to `display_name`:
+ * the JupyterLab and terminal routes reject any field they do not know,
+ * with a 400 that names it.
+ */
+export function refusedName(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 400 && e.message.includes('display_name');
+}
+
+/**
+ * Create, and if the server refuses only the name, create again without
+ * it. The session matters more than its name. Exported for the tests.
+ */
+export async function createNamed<T>(
+  body: Record<string, unknown>,
+  create: (body: Record<string, unknown>) => Promise<T>,
+): Promise<{ created: T; nameSaved: boolean }> {
+  try {
+    return { created: await create(body), nameSaved: body.display_name !== undefined };
+  } catch (e) {
+    if (body.display_name === undefined || !refusedName(e)) throw e;
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { display_name, ...rest } = body;
+    return { created: await create(rest), nameSaved: false };
+  }
+}
+
+export interface Launched {
+  /** What the progress view watches. */
+  session: Session;
+  /** A name was asked for and this server could not store it. */
+  nameNotSaved: boolean;
+}
+
+/** Start a session. */
+export async function launch(spec: LaunchSpec): Promise<Launched> {
   const { body } = launchRequest(spec);
+  const asked = body.display_name !== undefined;
   const now = Date.now();
+  let session: Session;
+  let nameSaved: boolean;
   switch (spec.kind) {
     case 'jupyter': {
-      const r = await api.jupyter.create(body as unknown as JupyterCreateRequest);
-      return {
+      const { created: r, nameSaved: saved } = await createNamed(body, (b) =>
+        api.jupyter.create(b as unknown as JupyterCreateRequest),
+      );
+      nameSaved = saved;
+      session = {
         kind: 'jupyter',
         id: r.instance_id,
         jobId: r.cluster_id ? `${r.cluster_id}.0` : undefined,
@@ -392,15 +447,31 @@ export async function launch(spec: LaunchSpec): Promise<Session> {
         image: spec.profile === undefined ? spec.image : undefined,
         proxyPath: r.proxy_path,
       };
+      break;
     }
     case 'vscode':
     case 'desktop': {
-      const r = await api.apps.create(body as unknown as AppCreateRequest);
-      return { ...(fromApp(r) ?? { kind: spec.kind, id: r.id, phase: 'submitted' }), submittedAt: now };
+      // Lenient: an older server drops the name without a word, so it
+      // cannot be told apart here from one that kept it.
+      const { created: r, nameSaved: saved } = await createNamed(body, (b) =>
+        api.apps.create(b as unknown as AppCreateRequest),
+      );
+      nameSaved = saved;
+      session = {
+        ...(fromApp(r) ?? { kind: spec.kind, id: r.id, phase: 'submitted' }),
+        submittedAt: now,
+      };
+      break;
     }
     case 'terminal': {
-      const r = await api.terminals.create(body as unknown as TerminalCreateRequest);
-      return { kind: 'terminal', id: r.job_id, jobId: r.job_id, phase: 'submitted', submittedAt: now };
+      const { created: r, nameSaved: saved } = await createNamed(body, (b) =>
+        api.terminals.create(b as unknown as TerminalCreateRequest),
+      );
+      nameSaved = saved;
+      session = { kind: 'terminal', id: r.job_id, jobId: r.job_id, phase: 'submitted', submittedAt: now };
+      break;
     }
   }
+  if (nameSaved) session.displayName ??= body.display_name as string;
+  return { session, nameNotSaved: asked && !nameSaved };
 }

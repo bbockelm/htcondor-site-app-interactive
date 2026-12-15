@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { labelFor, rememberLabel } from './labels';
+import { labelFor, nameFor, rememberLabel, rememberName } from './labels';
 
 function memoryStorage(): Storage {
   const m = new Map<string, string>();
@@ -32,5 +32,16 @@ describe('remembering which profile started a session', () => {
     const refusing = { ...memoryStorage(), setItem: () => { throw new Error('quota'); } } as Storage;
     expect(() => rememberLabel('x', 'y', refusing)).not.toThrow();
     expect(labelFor('x', undefined)).toBeUndefined();
+  });
+});
+
+describe('remembering a name the server could not keep', () => {
+  it('is kept apart from the labels', () => {
+    const s = memoryStorage();
+    rememberLabel('jupyter:j1', 'JupyterLab', s);
+    rememberName('jupyter:j1', 'thesis plots', s);
+    expect(labelFor('jupyter:j1', s)).toBe('JupyterLab');
+    expect(nameFor('jupyter:j1', s)).toBe('thesis plots');
+    expect(nameFor('jupyter:j2', s)).toBeUndefined();
   });
 });

@@ -64,6 +64,8 @@ export const KIND_INFO: Record<Kind, KindInfo> = {
 export interface ResourceLaunch {
   kind: Kind;
   profile?: undefined;
+  /** What the user calls the session. Optional. */
+  display_name?: string;
   image?: string;
   cpus: number;
   memory_mb: number;
@@ -80,6 +82,23 @@ export interface ResourceLaunch {
 export interface ProfileLaunch {
   kind: Kind;
   profile: string;
+  display_name?: string;
+}
+
+/** The longest name the server stores for a session. */
+export const MAX_DISPLAY_NAME = 100;
+
+/**
+ * What is wrong with a session name, in words, or undefined when it is
+ * fine. Blank is fine: the name is optional. The server's rules: at most
+ * 100 characters and no control characters.
+ */
+export function displayNameError(name: string): string | undefined {
+  const t = name.trim();
+  if ([...t].length > MAX_DISPLAY_NAME) return `At most ${MAX_DISPLAY_NAME} characters.`;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(t)) return 'No tabs or line breaks.';
+  return undefined;
 }
 
 export type LaunchSpec = ResourceLaunch | ProfileLaunch;

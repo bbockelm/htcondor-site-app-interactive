@@ -220,6 +220,42 @@ test('a session with no slot says it is waiting, for how long, and can be stoppe
   await expect(row).toHaveCount(0);
 });
 
+test('a named session shows its name, even where the server cannot store it', async ({ page }) => {
+  const kinds = (await offered(page)) ?? ['jupyter', 'vscode', 'terminal'];
+  test.skip(!kinds.includes('jupyter'), 'JupyterLab is not offered here');
+  await useBundledProfiles(page);
+  const posts: unknown[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/api/v1/jupyter/instances')) posts.push(r.postDataJSON());
+  });
+
+  await page.goto(APP_URL);
+  await page.getByTestId('kind').selectOption('jupyter');
+  await page.getByTestId('profile-jupyterlab').check();
+  await page.getByTestId('name').fill('thesis plots');
+  await page.getByTestId('start').click();
+  await expect(page.getByRole('heading', { name: 'Starting thesis plots' })).toBeVisible();
+  expect(posts[0]).toMatchObject({ display_name: 'thesis plots' });
+
+  // A server without names refuses the field; the app starts the
+  // session again without it and says so. A server with names keeps it.
+  const id = (new URL(page.url()).searchParams.get('session') ?? '').slice('jupyter:'.length);
+  const inst = await (await page.request.get(`/api/v1/jupyter/instances/${id}`)).json();
+  if (inst.display_name === undefined) {
+    expect(posts).toHaveLength(2);
+    expect(posts[1]).not.toHaveProperty('display_name');
+    await expect(page.getByTestId('name-not-saved')).toBeVisible();
+  } else {
+    expect(inst.display_name).toBe('thesis plots');
+    await expect(page.getByTestId('name-not-saved')).toHaveCount(0);
+  }
+
+  await page.getByRole('link', { name: '← All sessions' }).click();
+  const row = page.locator('[data-testid="session-row"][data-kind="jupyter"]');
+  await expect(row.locator('.name')).toHaveText('thesis plots');
+  await expect(row).toContainText('JupyterLab');
+});
+
 test('a refusal from the server is shown in its own words', async ({ page }) => {
   await page.route('**/api/v1/interactive/terminal', (route) =>
     route.request().method() === 'POST'
