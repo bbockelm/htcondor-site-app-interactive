@@ -7,10 +7,12 @@ import {
   fromApp,
   fromJupyter,
   fromTerminal,
+  jobPagePath,
   launch,
   launchRequest,
   listSessions,
   offeredKinds,
+  openPath,
   stopSession,
   type Session,
 } from './sessions';
@@ -202,6 +204,17 @@ describe('opening a session', () => {
     expect(consolePath({ kind: 'vscode', id: 'abc@ap2.example.org' })).toBe(
       '/interactive/vscode/abc%40ap2.example.org',
     );
+  });
+
+  it('opens full-frame, on the same page', () => {
+    expect(openPath(fromJupyter(jupyter()))).toBe('/interactive/jupyter/j1?frame=full');
+    expect(openPath({ kind: 'desktop', id: 'd@ap2' })).toBe('/interactive/desktop/d%40ap2?frame=full');
+  });
+
+  it("links a job to the console's job page, encoded", () => {
+    expect(jobPagePath('41.0')).toBe('/jobs/41.0');
+    expect(jobPagePath('41.0@ap2.example.org')).toBe('/jobs/41.0%40ap2.example.org');
+    expect(jobPagePath('1.0/../x')).toBe('/jobs/1.0%2F..%2Fx');
   });
 });
 

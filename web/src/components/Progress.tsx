@@ -4,13 +4,14 @@ import { sessionTitle } from '../lib/describe';
 import { usePolling } from '../lib/poll';
 import { routeUrl } from '../lib/route';
 import {
-  consolePath,
   fetchSession,
+  openPath,
   stopSession,
   type Kind,
   type Phase,
   type Session,
 } from '../lib/sessions';
+import { JobLink } from './JobLink';
 import { StopButton } from './StopButton';
 
 const STEPS: { label: string; phases: Phase[] }[] = [
@@ -27,7 +28,12 @@ const GRACE_MS = 20_000;
 
 /**
  * One session on its way up: submitted, waiting for a slot, starting,
- * ready -- and then open it, in the console's page for its kind.
+ * ready -- and then a button to open it, in a new tab, at the console's
+ * page for its kind.
+ *
+ * Nothing opens on its own. A new tab opened without a click is a
+ * popup, which browsers block; so when the session is ready the Open
+ * button takes the focus and the tab's title says so.
  */
 export function Progress({
   kind,
@@ -45,11 +51,9 @@ export function Progress({
   const [session, setSession] = useState<Session | undefined>(initial);
   const [gone, setGone] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [autoOpen, setAutoOpen] = useState(true);
   const [now, setNow] = useState(() => Date.now());
   const firstAsked = useRef(Date.now());
   const seen = useRef(Boolean(initial));
-  const opened = useRef(false);
 
   usePolling(
     async () => {
@@ -80,27 +84,23 @@ export function Progress({
     return () => window.clearInterval(t);
   }, [waiting]);
 
-  // Counts the tab coming back into view, so a session that became
-  // ready while it was hidden opens when the user returns to it.
-  const [shown, setShown] = useState(0);
-  useEffect(() => {
-    const fn = () => document.visibilityState === 'visible' && setShown((n) => n + 1);
-    document.addEventListener('visibilitychange', fn);
-    return () => document.removeEventListener('visibilitychange', fn);
-  }, []);
-
   const ready = session?.phase === 'ready';
-  const href = consolePath({ kind, id });
-  useEffect(() => {
-    // Straight in once it is ready: a terminal nobody attaches to ends
-    // itself in about two minutes, and every kind is ready to use.
-    if (ready && autoOpen && !opened.current && document.visibilityState === 'visible') {
-      opened.current = true;
-      window.location.assign(href);
-    }
-  }, [ready, autoOpen, href, shown]);
-
+  const href = openPath({ kind, id });
   const title = session ? sessionTitle(session) : 'Session';
+
+  // Ready: say so in the tab's title, for someone waiting in another
+  // tab, and put the focus on Open so Enter opens it.
+  const openRef = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (!ready) return undefined;
+    openRef.current?.focus();
+    const before = document.title;
+    document.title = `Ready: ${title}`;
+    return () => {
+      document.title = before;
+    };
+  }, [ready, title]);
+
   const phase: Phase = gone ? 'ended' : (session?.phase ?? 'submitted');
   const stepIndex = STEPS.findIndex((s) => s.phases.includes(phase));
   const started = session?.submittedAt ?? firstAsked.current;
@@ -120,6 +120,11 @@ export function Progress({
         </a>
       </p>
       <h2 id="progress-h">{ready ? `${title} is ready` : `Starting ${title}`}</h2>
+      {session?.jobId && (
+        <p className="meta">
+          <JobLink jobId={session.jobId} />
+        </p>
+      )}
 
       {phase === 'held' ? (
         <div className="notice error" role="alert" data-testid="held">
@@ -149,7 +154,7 @@ export function Progress({
       )}
 
       <p className="phase-note" role="status" aria-live="polite" data-testid="progress-phase">
-        {phaseNote(phase, ready && autoOpen)}
+        {phaseNote(phase, kind)}
       </p>
       {error && (
         <p className="notice error" data-testid="error">
@@ -159,7 +164,14 @@ export function Progress({
 
       <div className="actions">
         {ready && (
-          <a className="button" href={href} data-testid="open">
+          <a
+            className="button"
+            href={href}
+            target="_blank"
+            rel="noopener"
+            ref={openRef}
+            data-testid="open"
+          >
             Open {title}
           </a>
         )}
@@ -173,22 +185,11 @@ export function Progress({
           />
         )}
       </div>
-      {!gone && !ready && (
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={autoOpen}
-            onChange={(e) => setAutoOpen(e.target.checked)}
-            data-testid="auto-open"
-          />
-          <span>Open it as soon as it is ready</span>
-        </label>
-      )}
     </section>
   );
 }
 
-function phaseNote(phase: Phase, opening: boolean): string {
+function phaseNote(phase: Phase, kind: Kind): string {
   switch (phase) {
     case 'submitted':
       return 'Submitted. Sending it to the queue.';
@@ -198,7 +199,10 @@ function phaseNote(phase: Phase, opening: boolean): string {
     case 'running':
       return 'It has a machine and is starting up.';
     case 'ready':
-      return opening ? 'Ready. Opening it…' : 'Ready.';
+      // A terminal nobody attaches to ends itself after about two minutes.
+      return kind === 'terminal'
+        ? 'Ready. It opens in a new tab. Open it within two minutes, or it ends on its own.'
+        : 'Ready. It opens in a new tab.';
     case 'held':
       return 'Held.';
     case 'ended':

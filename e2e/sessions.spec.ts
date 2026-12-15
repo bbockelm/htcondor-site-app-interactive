@@ -105,9 +105,15 @@ test('a terminal starts, is listed as running, and is stopped from the list', as
 
   // Not opened this time: a terminal is removed as soon as its console
   // page lets go of it, and this test wants it to outlive the visit.
-  await page.getByTestId('auto-open').uncheck();
   await expect(page.getByRole('heading', { name: /is ready$/ })).toBeVisible({ timeout: 180_000 });
-  await expect(page.getByTestId('open')).toHaveAttribute('href', `/interactive/terminal/${jobId}`);
+  await expect(page.getByTestId('open')).toHaveAttribute(
+    'href',
+    `/interactive/terminal/${jobId}?frame=full`,
+  );
+  await expect(page.getByTestId('job-link')).toHaveAttribute(
+    'href',
+    `/jobs/${encodeURIComponent(jobId)}`,
+  );
   expect(await violations()).toEqual([]);
 
   // In the list it is running, and opens at the console's page for it.
@@ -115,7 +121,12 @@ test('a terminal starts, is listed as running, and is stopped from the list', as
   const row = page.locator(`[data-testid="session-row"][data-kind="terminal"]`);
   await expect(row).toHaveCount(1);
   await expect(row.getByTestId('session-state')).toHaveText('Running');
-  await expect(row.getByTestId('open')).toHaveAttribute('href', `/interactive/terminal/${jobId}`);
+  await expect(row.getByTestId('open')).toHaveAttribute(
+    'href',
+    `/interactive/terminal/${jobId}?frame=full`,
+  );
+  await expect(row.getByTestId('open')).toHaveAttribute('target', '_blank');
+  await expect(row.getByTestId('job-link')).toHaveText(`Job ${jobId}`);
   await expect(row).toContainText('Terminal'); // the profile it was started from
 
   // Stop asks first, and Escape backs out.
@@ -143,7 +154,7 @@ test('a terminal starts, is listed as running, and is stopped from the list', as
     .toBe(0);
 });
 
-test('a terminal opens in the console on its own once it is ready', async ({ page }) => {
+test('a ready terminal offers Open, which opens it full-frame in a new tab', async ({ page }) => {
   test.skip(!((await offered(page)) ?? ['terminal']).includes('terminal'), 'no terminals here');
   test.setTimeout(240_000);
 
@@ -153,7 +164,16 @@ test('a terminal opens in the console on its own once it is ready', async ({ pag
   await expect(page.getByTestId('progress')).toBeVisible();
   const jobId = (new URL(page.url()).searchParams.get('session') ?? '').slice('terminal:'.length);
 
-  await page.waitForURL(`**/interactive/terminal/${jobId}`, { timeout: 180_000 });
+  // Nothing opens by itself: a tab opened without a click is a popup.
+  const open = page.getByTestId('open');
+  await expect(open).toBeFocused({ timeout: 180_000 });
+  await expect(page).toHaveTitle(/^Ready: /);
+  expect(page.url()).toContain('?session=');
+  const [tab] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('Enter')]);
+  await tab.waitForLoadState('domcontentloaded');
+  expect(new URL(tab.url()).pathname + new URL(tab.url()).search).toBe(
+    `/interactive/terminal/${jobId}?frame=full`,
+  );
 });
 
 test('a session with no slot says it is waiting, for how long, and can be stopped', async ({
@@ -251,8 +271,9 @@ test('a desktop is offered when the server names it, and opens at its console pa
     return route.fulfill({ json: { ...app, state } });
   });
   // The console page itself: answered here so the test sees where the
-  // browser was sent, whatever this server's console has.
-  await page.route('**/interactive/desktop/**', (route) =>
+  // browser was sent, whatever this server's console has. On the
+  // context, because it opens in a new tab.
+  await page.context().route('**/interactive/desktop/**', (route) =>
     route.fulfill({ contentType: 'text/html', body: '<title>desktop</title>' }),
   );
 
@@ -270,7 +291,13 @@ test('a desktop is offered when the server names it, and opens at its console pa
     disk_mb: 30000,
   });
   expect(await violations()).toEqual([]);
-  await page.waitForURL('**/interactive/desktop/d0e5', { timeout: 30_000 });
+  await expect(page.getByTestId('open')).toBeVisible({ timeout: 30_000 });
+  const [tab] = await Promise.all([page.waitForEvent('popup'), page.getByTestId('open').click()]);
+  await tab.waitForLoadState('domcontentloaded');
+  expect(new URL(tab.url()).pathname + new URL(tab.url()).search).toBe(
+    '/interactive/desktop/d0e5?frame=full',
+  );
+  await expect(page.getByTestId('job-link')).toHaveAttribute('href', '/jobs/999.0');
 });
 
 test("profiles come from the server when it has them, and from the bundle when it does not", async ({

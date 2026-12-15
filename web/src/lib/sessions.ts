@@ -261,6 +261,20 @@ export function consolePath(s: Pick<Session, 'kind' | 'id'>): string {
   return `/interactive/${s.kind}/${encodeURIComponent(s.id)}`;
 }
 
+/**
+ * Where Open goes: the console's page for the session, full-frame,
+ * without the console's own navigation. A server that does not know
+ * `frame=full` ignores it and shows its ordinary page.
+ */
+export function openPath(s: Pick<Session, 'kind' | 'id'>): string {
+  return `${consolePath(s)}?frame=full`;
+}
+
+/** The console's page for a job: /jobs/<cluster.proc>, or the complete id in multi-AP mode. */
+export function jobPagePath(jobId: string): string {
+  return `/jobs/${encodeURIComponent(jobId)}`;
+}
+
 /** End a session: remove its job. */
 export async function stopSession(s: Session): Promise<void> {
   if (s.kind === 'vscode' || s.kind === 'desktop') {

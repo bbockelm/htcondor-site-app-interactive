@@ -132,10 +132,6 @@ fieldset.custom .resources { display: grid; grid-template-columns: repeat(auto-f
 .field .meta { margin-top: .2rem; }
 .submit-row { margin: .5rem 0 1rem; }
 
-label.checkbox { display: flex; align-items: center; gap: .5rem; margin-top: 1rem; }
-label.checkbox input { width: auto; margin: 0; }
-label.checkbox span { display: inline; margin: 0; font-size: .9rem; color: var(--fg); }
-
 /* The progress view: four steps, the current one marked. */
 ol.steps { list-style: none; padding: 0; margin: 1rem 0; }
 ol.steps li { position: relative; padding: .35rem 0 .35rem 2rem; color: var(--muted); }
@@ -149,3 +145,7 @@ ol.steps li.current { color: var(--fg); font-weight: 600; }
 ol.steps li.current::before { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 35%, transparent); }
 ol.steps li.current .meta { font-weight: 400; font-variant-numeric: tabular-nums; }
 .phase-note { margin: 0 0 1rem; }
+
+/* The job behind a session: there for whoever wants it, not competing with Open. */
+a.job-link { color: inherit; text-decoration: underline; text-decoration-color: var(--line); }
+a.job-link:hover { color: var(--accent); text-decoration-color: currentColor; }

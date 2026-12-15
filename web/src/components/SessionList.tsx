@@ -1,14 +1,15 @@
 import { formatWhen } from '../lib/format';
 import { phaseClass, phaseText, sessionTitle } from '../lib/describe';
 import { routeUrl } from '../lib/route';
-import { consolePath, sessionKey, type Session } from '../lib/sessions';
+import { openPath, sessionKey, type Session } from '../lib/sessions';
+import { JobLink } from './JobLink';
 import { StopButton } from './StopButton';
 
 /**
  * The caller's live sessions, newest first.
  *
- * A running session opens in the console's page for it, which hosts the
- * viewer. One still on its way shows its progress here instead; the
+ * A running session opens in a new tab, at the console's page for it,
+ * which hosts the viewer. One still on its way shows its progress here instead; the
  * console's pages would show the same wait, with less said about it.
  */
 export function SessionList({
@@ -38,20 +39,27 @@ export function SessionList({
                 {phaseText(s, now)}
               </span>
               <span className="meta">
-                {when && <>Started {when}</>}
-                {s.image && (
-                  <>
-                    {when && ' · '}
-                    <span className="image">{s.image}</span>
-                  </>
-                )}
+                {[
+                  when && <>Started {when}</>,
+                  s.jobId && <JobLink jobId={s.jobId} />,
+                  s.image && <span className="image">{s.image}</span>,
+                ]
+                  .filter(Boolean)
+                  .map((part, i) => (
+                    <span key={i}>
+                      {i > 0 && ' · '}
+                      {part}
+                    </span>
+                  ))}
               </span>
             </div>
             <div className="actions">
               {openable && (
                 <a
                   className="button"
-                  href={consolePath(s)}
+                  href={openPath(s)}
+                  target="_blank"
+                  rel="noopener"
                   data-testid="open"
                   aria-label={`Open ${what}`}
                 >

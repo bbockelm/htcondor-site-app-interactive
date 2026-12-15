@@ -33,7 +33,9 @@ The app talks to the HTCondor HTTP API at `/api/v1/*` on its own origin. Every c
 
 **JupyterLab's `connected` is not "ready".** It says the helper in the job dialed back. JupyterLab itself is ready when `<proxy_path>api/status` answers 200 (or a 4xx other than 401), which is what the console checks too. A 404 from `GET /jupyter/instances/{id}` means the server reaped the session because its job is gone.
 
-**A terminal is removed when its console page lets go of it.** Closing the browser terminal's websocket removes the job at once, and a terminal nobody ever attaches to ends itself after about two minutes. So the progress view opens a ready session automatically (there is a checkbox to stop it), and an e2e test that wants a terminal to outlive a visit must not visit it.
+**A terminal is removed when its console page lets go of it.** Closing the browser terminal's websocket removes the job at once, and a terminal nobody ever attaches to ends itself after about two minutes. The progress view says so when a terminal is ready, and an e2e test that wants a terminal to outlive a visit must not visit it.
+
+**Open is a new tab, and only ever a click.** Open goes to `consolePath(s) + '?frame=full'` with `target="_blank"`: the console's page without its navigation (servers that do not know `frame=full` show the ordinary page). Nothing opens a tab by itself, because a tab opened without a user gesture is a blocked popup; a ready session gets the focus on its Open button and a "Ready:" tab title instead.
 
 **Authentication is already done.** Same origin, session cookie, `credentials: 'include'`. A 401 means the session expired; `api.ts` redirects to `/login`.
 
