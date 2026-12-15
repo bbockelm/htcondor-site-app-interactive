@@ -3,42 +3,48 @@ import {
   customDefaults,
   parseCustom,
   profileSpec,
-  profilesFor,
   resourceSummary,
-  startableKinds,
   type CustomFields,
   type FieldErrors,
   type Profile,
   type ProfileConfig,
 } from '../lib/profiles';
 import { KIND_INFO, displayNameError, type Kind, type LaunchSpec } from '../lib/sessions';
+import { entryKind, entryValue, resolveEntries, type SiteSettings } from '../lib/settings';
 
 const CUSTOM = '__custom__';
+
+const NO_SETTINGS: SiteSettings = { defaults: {} };
 
 /**
  * Start a session: which app, then which of the site's profiles for it.
  *
- * Only the kinds this access point offers are listed, and only those
- * with a profile or a Custom choice under them. "Custom" asks for the
- * image and the resources directly.
+ * The menu is the kinds this access point offers that have a profile or
+ * a Custom choice under them -- or, where the site set APPS, the kinds
+ * and profiles it names, in its order (lib/settings.ts). "Custom" asks
+ * for the image and the resources directly.
  */
 export function StartForm({
   offered,
   config,
+  settings = NO_SETTINGS,
   onLaunch,
 }: {
   offered: Kind[];
   config: ProfileConfig;
+  settings?: SiteSettings;
   /** Resolves when the session is submitted; rejects with a message to show. */
   onLaunch: (spec: LaunchSpec, label: string) => Promise<void>;
 }) {
-  const kinds = startableKinds(offered, config);
-  const [kind, setKind] = useState<Kind | undefined>(kinds[0]);
-  const current = kind && kinds.includes(kind) ? kind : kinds[0];
-  const profiles = current ? profilesFor(current, config) : [];
+  const { entries } = resolveEntries(offered, config, settings.apps);
+  const [entryKey, setEntryKey] = useState<string | undefined>();
+  const entry = entries.find((e) => entryValue(e) === entryKey) ?? entries[0];
+  const current = entry && entryKind(entry);
+  const profiles = !entry ? [] : entry.type === 'kind' ? entry.profiles : [entry.profile];
+  const allowCustom = entry?.type === 'kind' && config.allowCustom;
   const [choice, setChoice] = useState<string>('');
   const chosen =
-    choice === CUSTOM && config.allowCustom
+    choice === CUSTOM && allowCustom
       ? CUSTOM
       : (profiles.find((p) => p.id === choice)?.id ?? profiles[0]?.id ?? CUSTOM);
   const [custom, setCustom] = useState<Partial<Record<Kind, CustomFields>>>({});
@@ -53,14 +59,16 @@ export function StartForm({
       <p className="notice" data-testid="nothing-offered">
         {offered.length === 0
           ? 'This access point does not offer interactive sessions.'
-          : config.source === 'server'
-            ? 'This access point has no session profiles for you.'
-            : 'This app has no profiles for the sessions this access point offers. Ask the people who run it.'}
+          : settings.apps
+            ? 'None of the sessions this app is set up to offer are available here. Ask the people who run it.'
+            : config.source === 'server'
+              ? 'This access point has no session profiles for you.'
+              : 'This app has no profiles for the sessions this access point offers. Ask the people who run it.'}
       </p>
     );
   }
 
-  const fields = custom[current] ?? customDefaults(current, config);
+  const fields = custom[current] ?? customDefaults(current, config, settings.defaults[current]);
   const parsed = chosen === CUSTOM ? parseCustom(current, fields) : undefined;
   const fieldErrors: FieldErrors = (showErrors && parsed?.errors) || {};
   const nameError = showErrors ? displayNameError(name) : undefined;
@@ -105,51 +113,57 @@ export function StartForm({
       <select
         id={`${uid}-kind`}
         data-testid="kind"
-        value={current}
+        value={entryValue(entry)}
         onChange={(e) => {
-          setKind(e.target.value as Kind);
+          setEntryKey(e.target.value);
           setChoice('');
           setShowErrors(false);
           setError(null);
         }}
       >
-        {kinds.map((k) => (
-          <option key={k} value={k}>
-            {KIND_INFO[k].title}
+        {entries.map((e) => (
+          <option key={entryValue(e)} value={entryValue(e)}>
+            {e.type === 'kind' ? KIND_INFO[e.kind].title : e.profile.label}
           </option>
         ))}
       </select>
 
-      <fieldset className="profiles">
-        <legend>Profile</legend>
-        {profiles.map((p) => (
-          <ProfileChoice
-            key={p.id}
-            name={`${uid}-profile`}
-            profile={p}
-            checked={chosen === p.id}
-            onChange={() => setChoice(p.id)}
-          />
-        ))}
-        {config.allowCustom && (
-          <label className="choice">
-            <input
-              type="radio"
+      {entry.type === 'profile' ? (
+        <div className="choice single" data-testid={`profile-${entry.profile.id}`}>
+          <ProfileText profile={entry.profile} />
+        </div>
+      ) : (
+        <fieldset className="profiles">
+          <legend>Profile</legend>
+          {profiles.map((p) => (
+            <ProfileChoice
+              key={p.id}
               name={`${uid}-profile`}
-              value={CUSTOM}
-              data-testid="profile-custom"
-              checked={chosen === CUSTOM}
-              onChange={() => setChoice(CUSTOM)}
+              profile={p}
+              checked={chosen === p.id}
+              onChange={() => setChoice(p.id)}
             />
-            <span className="choice-text">
-              <strong>Custom</strong>
-              <span className="meta">
-                Choose the {info.takesImage ? 'image and ' : ''}resources yourself.
+          ))}
+          {allowCustom && (
+            <label className="choice">
+              <input
+                type="radio"
+                name={`${uid}-profile`}
+                value={CUSTOM}
+                data-testid="profile-custom"
+                checked={chosen === CUSTOM}
+                onChange={() => setChoice(CUSTOM)}
+              />
+              <span className="choice-text">
+                <strong>Custom</strong>
+                <span className="meta">
+                  Choose the {info.takesImage ? 'image and ' : ''}resources yourself.
+                </span>
               </span>
-            </span>
-          </label>
-        )}
-      </fieldset>
+            </label>
+          )}
+        </fieldset>
+      )}
 
       {chosen === CUSTOM && (
         <fieldset className="custom" data-testid="custom-fields">
@@ -211,7 +225,11 @@ export function StartForm({
               />
             )}
           </div>
-          <details className="advanced" data-testid="advanced" open={fields.submitLines !== '' || undefined}>
+          <details
+            className="advanced"
+            data-testid="advanced"
+            open={fields.submitLines !== '' || undefined}
+          >
             <summary>Advanced</summary>
             <div className="field wide">
               <label htmlFor={`${uid}-submit-lines`}>
@@ -282,15 +300,20 @@ function ProfileChoice({
         checked={checked}
         onChange={onChange}
       />
-      <span className="choice-text">
-        <strong>{profile.label}</strong>
-        {profile.description && <span>{profile.description}</span>}
-        {/* Read-only: a server profile is launched by its id, and the
-            server fills in what it sets. */}
-        {resourceSummary(profile) && <span className="meta">{resourceSummary(profile)}</span>}
-        {profile.image && <span className="meta image">{profile.image}</span>}
-      </span>
+      <ProfileText profile={profile} />
     </label>
+  );
+}
+
+/** What a profile is, read-only: a server profile is launched by its id, and the server fills in what it sets. */
+function ProfileText({ profile }: { profile: Profile }) {
+  return (
+    <span className="choice-text">
+      <strong>{profile.label}</strong>
+      {profile.description && <span>{profile.description}</span>}
+      {resourceSummary(profile) && <span className="meta">{resourceSummary(profile)}</span>}
+      {profile.image && <span className="meta image">{profile.image}</span>}
+    </span>
   );
 }
 

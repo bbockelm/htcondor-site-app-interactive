@@ -462,3 +462,81 @@ test("a failure reading the server's profiles is shown, not papered over", async
   await expect(page.getByTestId('profiles-error')).toContainText('profile configuration unreadable');
   await expect(page.getByTestId('profile-jupyterlab')).toHaveCount(0);
 });
+
+/**
+ * Stand in for the site's settings, as a server with site-app settings
+ * passes them: merged into the global the server assigns, whatever
+ * this server's age.
+ */
+async function withSettings(page: Page, settings: Record<string, string>) {
+  await page.addInitScript((s) => {
+    let v: unknown;
+    Object.defineProperty(window, '__HTCONDOR_APP__', {
+      configurable: true,
+      get: () => v,
+      set: (x: { settings?: Record<string, string> }) => {
+        v = { ...x, settings: { ...(x.settings ?? {}), ...s } };
+      },
+    });
+  }, settings);
+}
+
+test("the site's settings order the menu, add a profile to it and fill in Custom", async ({
+  page,
+}) => {
+  const violations = await watchCsp(page);
+  const logged: string[] = [];
+  page.on('console', (m) => logged.push(`${m.type()}: ${m.text()}`));
+  await page.route('**/api/v1/auth/me', async (route) => {
+    const res = await route.fetch();
+    const me = await res.json();
+    await route.fulfill({ response: res, json: { ...me, interactive: ['jupyter', 'desktop', 'terminal'] } });
+  });
+  await page.route('**/api/v1/interactive/profiles', (route) =>
+    route.fulfill({
+      json: { profiles: [{ id: 'qgis', type: 'desktop', label: 'QGIS desktop', cpus: 2 }] },
+    }),
+  );
+  let posted: unknown;
+  await page.route('**/api/v1/apps', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posted = route.request().postDataJSON();
+    await route.fulfill({ status: 201, json: { id: 'q1', type: 'desktop', job_id: '997.0', state: 'waiting' } });
+  });
+  await page.route('**/api/v1/apps/q1', (route) =>
+    route.fulfill({ json: { id: 'q1', type: 'desktop', job_id: '997.0', state: 'waiting' } }),
+  );
+  await withSettings(page, {
+    APPS: 'qgis, terminal, nonesuch, jupyter',
+    JUPYTER_MEMORY: '3',
+    JUPYTER_SUBMIT_LINES: '+ProjectName = "lab"',
+    TERMINAL_CPUS: 'lots',
+  });
+
+  await page.goto(APP_URL);
+  const select = page.getByTestId('kind');
+  const values = () => select.locator('option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+  await expect.poll(values).toEqual(['profile:qgis', 'terminal', 'jupyter']);
+  await expect(select.locator('option').first()).toHaveText('QGIS desktop');
+
+  // Custom starts from the site's values; a bad one is the built-in default.
+  await select.selectOption('jupyter');
+  await page.getByTestId('profile-custom').check();
+  await expect(page.getByTestId('custom-memory')).toHaveValue('3');
+  await expect(page.getByTestId('custom-submit-lines')).toHaveValue('+ProjectName = "lab"');
+  await select.selectOption('terminal');
+  await page.getByTestId('profile-custom').check();
+  await expect(page.getByTestId('custom-cpus')).toHaveValue('1');
+
+  // For the administrator, in the console only.
+  expect(logged.some((l) => l.startsWith('warning:') && l.includes('TERMINAL_CPUS'))).toBe(true);
+  expect(logged.some((l) => l.includes('"nonesuch" left out'))).toBe(true);
+  await expect(page.getByText('nonesuch')).toHaveCount(0);
+
+  // The profile on its own entry launches by name.
+  await select.selectOption('profile:qgis');
+  await page.getByTestId('start').click();
+  await expect(page.getByTestId('progress')).toBeVisible();
+  expect(posted).toEqual({ type: 'desktop', profile: 'qgis' });
+  expect(await violations()).toEqual([]);
+});

@@ -84,6 +84,46 @@ The shipped examples: JupyterLab, JupyterLab with a GPU, QGIS desktop, VS Code a
 
 The app reads the file again when it loads, so a hand-edited copy inside a bundle is checked too; profiles that fail are left out and listed at the bottom of the page.
 
+## Settings
+
+An administrator can change what the Start form offers without rebuilding the app, in the access point's configuration. Each setting is `HTTP_API_SITE_APP_<ID>_<NAME>`, where `<ID>` is the app's id upper-cased with hyphens as underscores (for `interactive.zip`, `INTERACTIVE`):
+
+```
+HTTP_API_SITE_APP_INTERACTIVE_APPS = qgis, jupyter, terminal
+HTTP_API_SITE_APP_INTERACTIVE_JUPYTER_MEMORY = 8
+```
+
+Settings need an access point with site-app settings. An older one passes none, and the app behaves as if none were set. A value that cannot be used is ignored and the built-in default is used instead; the browser's console says which and why.
+
+| Setting | What it does | Format | Built-in default |
+| --- | --- | --- | --- |
+| `APPS` | Which entries the Start form's menu has, in that order. An entry is an app (`jupyter`, `vscode`, `desktop`, `terminal`) or the id of one of the access point's profiles; an app not listed is not offered for new sessions (its running sessions still show). A profile named here gets an entry of its own and is not repeated under its app. An entry this access point cannot serve (an app it does not offer, a profile it does not have) is left out, and the console says so. | Names separated by commas or spaces | Every app the access point offers, in its order: `jupyter, vscode, desktop, terminal` |
+| `<APP>_IMAGE` | The container image the Custom form starts with. `JUPYTER`, `VSCODE`, `DESKTOP`. | One image name | JupyterLab: the first JupyterLab profile's, else `quay.io/jupyter/scipy-notebook:latest`. VS Code and desktop: the first profile's, else blank (the access point's own) |
+| `<APP>_CPUS` | CPUs the Custom form starts with. All four apps. | Whole number, 1 to 64 | The first profile's, else JupyterLab 2, VS Code 1, desktop 2, terminal 1 |
+| `<APP>_MEMORY` | Memory the Custom form starts with. All four apps. | GB, decimals allowed, 0.25 to 256 | The first profile's, else JupyterLab 4, VS Code 4, desktop 8, terminal 1 |
+| `<APP>_DISK` | Disk the Custom form starts with. All four apps. | GB, decimals allowed, 0.25 to 1024 | The first profile's, else JupyterLab 4, VS Code 10, desktop 20, terminal 8 |
+| `<APP>_GPUS` | GPUs the Custom form starts with. `JUPYTER` and `TERMINAL` only: the other apps take no GPU request. | Whole number, 0 to 16 | The first profile's, else 0 |
+| `<APP>_SUBMIT_LINES` | Additional submit file lines the Custom form's Advanced section starts with. All four apps. | Text; `\n` separates lines | None |
+
+`<APP>` is `JUPYTER`, `VSCODE`, `DESKTOP` or `TERMINAL`. The `_IMAGE` to `_SUBMIT_LINES` settings only fill in the Custom form, which the user can still change; they do not touch profiles. Memory and disk are in GB here, as on the form, while server profiles (`HTTP_API_INTERACTIVE_PROFILE_*`) take MB.
+
+Every setting is declared in `app.yaml`, with its description and default, because the access point passes the page only the settings an app declares. Access points from before site-app settings refuse a bundle whose `app.yaml` has a `settings` key, so `make bundle` leaves the declarations out unless told otherwise: `make bundle MANIFEST_SETTINGS=yes` keeps them, and such a bundle then needs an access point with site-app settings.
+
+### A custom app
+
+A custom app, such as a QGIS desktop with its own image, is a server profile. Define it in the access point's configuration (see [Profiles](#profiles)), then put it in the menu, on its own, with `APPS`:
+
+```
+HTTP_API_INTERACTIVE_PROFILES = qgis
+HTTP_API_INTERACTIVE_PROFILE_QGIS_TYPE = desktop
+HTTP_API_INTERACTIVE_PROFILE_QGIS_LABEL = QGIS desktop
+HTTP_API_INTERACTIVE_PROFILE_QGIS_IMAGE = docker://hub.osg-htc.org/bbockelm_public/qgis-desktop-poc:20261214
+
+HTTP_API_SITE_APP_INTERACTIVE_APPS = qgis, jupyter, terminal
+```
+
+The menu then reads "QGIS desktop", "JupyterLab", "Terminal". A profile id is matched only when it is not also an app's name.
+
 ## Deploying
 
 ```
@@ -108,6 +148,8 @@ A bundle nobody has named groups for is not served at all. Publishing a GitHub r
 - Its profiles, from `GET /api/v1/interactive/profiles`, where it has them (see [Profiles](#profiles)).
 - The interactive apps it offers, from `GET /api/v1/auth/me` (`interactive`). A server too old to report this is taken to offer JupyterLab, VS Code and terminals, which is what such servers did.
 - Session names need a server that stores `display_name`. An older one refuses the field on JupyterLab and terminals; the app starts the session without it, says so, and shows the name in that browser only.
+- Opening full-frame needs a console that knows `?frame=full`; an older one shows its ordinary page.
+- [Settings](#settings) need a server with site-app settings.
 - Desktops need a server with the `desktop` app type and the console page `/interactive/desktop/<id>`. Against an older server they are simply not offered.
 - The same session limits, images and policy as the console: everything goes through the same API routes, so the operator's defaults and overrides apply.
 
@@ -119,12 +161,13 @@ A bundle nobody has named groups for is not served at all. Publishing a GitHub r
 
 | Path | What it is |
 |---|---|
-| `app.yaml` | Name and description. Not groups, not id. |
+| `app.yaml` | Name, description and the settings it reads. Not groups, not id. |
 | `web/public/profiles.json` | **The bundled profiles**, for servers without their own. |
 | `web/src/lib/api.ts` | Typed API client for the interactive routes. |
 | `web/src/lib/sessions.ts` | One session model over the three families of routes. |
 | `web/src/lib/profiles.ts` | The profile checker, and the reader for the server's profiles. |
 | `web/src/lib/profileSource.ts` | Chooses the server's profiles or the bundle's. |
+| `web/src/lib/settings.ts` | Reads the site's settings, and builds the Start form's menu. |
 | `web/src/components/` | The Start form, the session list, the progress view. |
 | `e2e/` | Playwright, against a real server. |
 | `AGENTS.md` | Read before changing code, by a person or an assistant. |

@@ -2,13 +2,14 @@
 // which of the two views to show -- the list with the Start form, or
 // one session on its way up.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './lib/api';
 import { app, siteProvidesNavigation, type Identity } from './lib/htcondor';
 import { rememberLabel, rememberName } from './lib/labels';
 import { usePolling } from './lib/poll';
 import { loadProfileState, type ProfileState } from './lib/profileSource';
 import { parseRoute, routeUrl, type Route } from './lib/route';
+import { parseSettings, resolveEntries } from './lib/settings';
 import {
   launch,
   listSessions,
@@ -27,6 +28,11 @@ import { StartForm } from './components/StartForm';
 // asks more often.
 const LIST_INTERVAL_MS = 10_000;
 const STOP_HIDE_MS = 60_000;
+
+// The site's settings, read once. What cannot be used is said in the
+// console, for the administrator; the page carries on with the defaults.
+const { settings: SETTINGS, warnings: SETTING_WARNINGS } = parseSettings(app.settings);
+for (const w of SETTING_WARNINGS) console.warn(`[${app.name}] ${w}`);
 
 export function App() {
   const [me, setMe] = useState<Identity | null>(null);
@@ -140,6 +146,16 @@ function Home({
 
   usePolling(refresh, LIST_INTERVAL_MS);
 
+  // APPS entries this access point cannot serve are left out of the
+  // menu without a word on the page; the console says which and why.
+  const offered = useMemo(() => offeredKinds(me), [me]);
+  useEffect(() => {
+    if (!me || !profiles) return;
+    for (const s of resolveEntries(offered, profiles.config, SETTINGS.apps).skipped) {
+      console.info(`[${app.name}] ${s}`);
+    }
+  }, [me, profiles, offered]);
+
   const shown = (sessions ?? []).filter((s) => {
     const at = stopped[sessionKey(s)];
     return at === undefined || now - at > STOP_HIDE_MS;
@@ -181,7 +197,12 @@ function Home({
           </p>
         )}
         {me && profiles ? (
-          <StartForm offered={offeredKinds(me)} config={profiles.config} onLaunch={onLaunch} />
+          <StartForm
+            offered={offered}
+            config={profiles.config}
+            settings={SETTINGS}
+            onLaunch={onLaunch}
+          />
         ) : (
           <p className="meta">Loading…</p>
         )}

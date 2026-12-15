@@ -32,6 +32,14 @@ DEMO_CREDS ?= /tmp/htcondor-demo-credentials.json
 VERSION ?=
 REVISION ?=
 
+# Whether the bundle's app.yaml keeps its `settings:` declarations.
+# Access points from before site-app settings read app.yaml strictly
+# and refuse a bundle with a key they do not know -- the whole app
+# disappears -- so the default leaves them out and the bundle works
+# everywhere, with the built-in defaults. `yes` keeps them, for access
+# points that read settings; older ones then refuse the bundle.
+MANIFEST_SETTINGS ?= no
+
 NPM := npm --prefix web
 
 .DEFAULT_GOAL := help
@@ -75,7 +83,8 @@ bundle: build ## Package dist/$(APP).zip and dist/$(APP).zip.sha256
 	rm -rf dist/stage dist/$(APP).zip dist/$(APP).zip.sha256
 	mkdir -p dist/stage/web
 	cp app.yaml dist/stage/
-	python3 scripts/stamp-manifest.py dist/stage/app.yaml "$(VERSION)" "$(REVISION)"
+	python3 scripts/stamp-manifest.py $(if $(filter yes,$(MANIFEST_SETTINGS)),,--drop-settings) \
+		dist/stage/app.yaml "$(VERSION)" "$(REVISION)"
 	cp -R web/dist/. dist/stage/web/
 	find dist/stage -exec touch -t 198001010000 {} +
 	cd dist/stage && zip -qrX ../$(APP).zip .

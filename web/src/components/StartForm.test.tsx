@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StartForm } from './StartForm';
 import { parseServerProfiles, validateProfiles, type ProfileConfig } from '../lib/profiles';
 import type { Kind, LaunchSpec } from '../lib/sessions';
+import { parseSettings, type SiteSettings } from '../lib/settings';
 import shippedJson from '../../public/profiles.json';
 
 // A real React root in jsdom, driven through DOM events: what is under
@@ -30,8 +31,11 @@ function render(
   offered: Kind[],
   onLaunch: (spec: LaunchSpec, label: string) => Promise<void> = async () => {},
   cfg: ProfileConfig = config,
+  settings?: SiteSettings,
 ) {
-  act(() => root.render(<StartForm offered={offered} config={cfg} onLaunch={onLaunch} />));
+  act(() =>
+    root.render(<StartForm offered={offered} config={cfg} settings={settings} onLaunch={onLaunch} />),
+  );
 }
 
 const $ = <T extends Element = HTMLElement>(testid: string) =>
@@ -275,6 +279,53 @@ describe('the Start form', () => {
       type(name, 'x'.repeat(100));
       await submit();
       expect(onLaunch).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("with the site's settings", () => {
+    const all: Kind[] = ['jupyter', 'vscode', 'desktop', 'terminal'];
+    const site = (raw: Record<string, string>) => parseSettings(raw).settings;
+
+    it('lists desktop in the default order where the server offers it', () => {
+      render(all);
+      expect(options()).toEqual(['jupyter', 'vscode', 'desktop', 'terminal']);
+    });
+
+    it('orders and limits the menu by APPS, with a named profile as its own entry', async () => {
+      const onLaunch = vi.fn<(spec: LaunchSpec, label: string) => Promise<void>>(async () => {});
+      render(all, onLaunch, config, site({ APPS: 'qgis-desktop terminal desktop' }));
+      expect(options()).toEqual(['profile:qgis-desktop', 'terminal', 'desktop']);
+      const menu = [...$<HTMLSelectElement>('kind')!.options].map((o) => o.textContent);
+      expect(menu).toEqual(['QGIS desktop', 'Terminal', 'Desktop']);
+      // The profile on its own: no choice to make, no Custom.
+      expect($('profile-qgis-desktop')!.textContent).toContain('A Linux desktop with QGIS');
+      expect($('profile-custom')).toBeNull();
+      expect($('start')!.textContent).toBe('Start QGIS desktop');
+      await submit();
+      expect(onLaunch.mock.calls[0]).toEqual([
+        expect.objectContaining({ kind: 'desktop', image: expect.stringContaining('qgis') }),
+        'QGIS desktop',
+      ]);
+      // Under Desktop it is not repeated: only Custom is left.
+      choose($<HTMLSelectElement>('kind')!, 'desktop');
+      expect($('profile-qgis-desktop')).toBeNull();
+      expect($<HTMLInputElement>('profile-custom')!.checked).toBe(true);
+    });
+
+    it('fills the Custom form with the site’s defaults', () => {
+      render(all, undefined, config, site({ VSCODE_IMAGE: 'ghcr.io/coder/code-server:4', VSCODE_MEMORY: '6', VSCODE_SUBMIT_LINES: '+A = 1' }));
+      choose($<HTMLSelectElement>('kind')!, 'vscode');
+      click($('profile-custom')!);
+      expect($<HTMLInputElement>('custom-image')!.value).toBe('ghcr.io/coder/code-server:4');
+      expect($<HTMLInputElement>('custom-memory')!.value).toBe('6');
+      expect($<HTMLInputElement>('custom-cpus')!.value).toBe('1'); // the profile's, as before
+      expect($<HTMLTextAreaElement>('custom-submit-lines')!.value).toBe('+A = 1');
+      expect(($('advanced') as HTMLDetailsElement).open).toBe(true);
+    });
+
+    it('says so when nothing APPS names is here', () => {
+      render(['jupyter'], undefined, config, site({ APPS: 'desktop' }));
+      expect($('nothing-offered')!.textContent).toMatch(/None of the sessions this app is set up to offer/);
     });
   });
 });

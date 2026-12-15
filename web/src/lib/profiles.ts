@@ -341,8 +341,16 @@ export interface CustomFields {
 
 export type FieldErrors = Partial<Record<keyof CustomFields, string>>;
 
-/** The custom form's starting values: the first profile of the kind, else the server's defaults. */
-export function customDefaults(kind: Kind, config: ProfileConfig): CustomFields {
+/**
+ * The custom form's starting values: what the site set for the kind
+ * (see settings.ts), else the first profile of the kind, else the
+ * server's defaults.
+ */
+export function customDefaults(
+  kind: Kind,
+  config: ProfileConfig,
+  site: Partial<CustomFields> = {},
+): CustomFields {
   const first = profilesFor(kind, config)[0];
   const d = KIND_INFO[kind].defaults;
   const gb = (mb: number) => String(Math.round((mb / 1024) * 10) / 10);
@@ -353,10 +361,11 @@ export function customDefaults(kind: Kind, config: ProfileConfig): CustomFields 
     diskGB: gb(first?.disk_mb ?? d.disk_mb),
     gpus: KIND_INFO[kind].takesGpus ? String(first?.gpus ?? 0) : '0',
     submitLines: '',
+    ...site,
   };
 }
 
-function parseWhole(text: string, label: string, min: number, max: number): number | string {
+export function parseWhole(text: string, label: string, min: number, max: number): number | string {
   const t = text.trim();
   if (!t) return `Enter ${label}.`;
   if (!/^\d+$/.test(t)) return `${label[0].toUpperCase()}${label.slice(1)} must be a whole number.`;
@@ -365,7 +374,7 @@ function parseWhole(text: string, label: string, min: number, max: number): numb
   return n;
 }
 
-function parseGB(text: string, label: string, minMB: number, maxMB: number): number | string {
+export function parseGB(text: string, label: string, minMB: number, maxMB: number): number | string {
   const t = text.trim();
   if (!t) return `Enter ${label} in GB.`;
   if (!/^(\d+(\.\d*)?|\.\d+)$/.test(t)) return 'A number of GB, such as 8 or 0.5.';

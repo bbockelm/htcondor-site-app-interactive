@@ -49,6 +49,14 @@ A server profile launches as `{"profile": "<id>"}` (plus `type` on `/apps`, whic
 
 The bundle file is the site's to edit; README.md documents its fields. `web/src/lib/profiles.ts` is the one checker: `vite.config.ts` runs it at build start, so `make bundle` refuses a broken file, and the app runs it again when it loads and leaves out what fails. Keep the two the same function. The checker is strict on purpose: an unknown key is an error, because a misspelt `memory` would otherwise start every session with the server's default. `profiles.ts` must not import anything that touches `window`; the build loads it in Node.
 
+## Settings
+
+`app.yaml` declares the settings (`settings:` list); the operator sets `HTTP_API_SITE_APP_<ID>_<NAME>`; the page reads the ones that are set from `window.__HTCONDOR_APP__.settings`, raw strings, absent on older servers. `lib/settings.ts` parses them and builds the Start form's menu (`resolveEntries`). Rules:
+
+- **A bad value is the built-in default**, with a `console.warn`. An `APPS` entry this server cannot serve is left out with a `console.info`. Nothing about either reaches the page.
+- **Declare what you read.** The server passes only declared names. `settings.test.ts` fails when `app.yaml` and `SETTING_NAMES` disagree.
+- **Older servers refuse an `app.yaml` with `settings:`** (they decode it strictly). `make bundle` drops the block unless `MANIFEST_SETTINGS=yes`; `scripts/stamp-manifest.py --drop-settings` does it.
+
 ## The interface
 
 - **Number fields keep what was typed.** The console's number inputs clamp on every keystroke, so clearing a field to type "12" gives "1" and then something else. Here they are `type="text"` with `inputMode`, the text is parsed when the form is sent, and a bad value is explained under its field. `StartForm.test.tsx` fails if a field starts rewriting its value.
@@ -84,12 +92,13 @@ The demo pool `make e2e` starts has no container runtime: terminals really start
 ## Shape of the repository
 
 ```
-app.yaml                     name and description. No groups, no id.
+app.yaml                     name, description, declared settings. No groups, no id.
 web/public/profiles.json     the site's profiles
 web/src/lib/api.ts           typed API client -- extend this, don't bypass it
 web/src/lib/sessions.ts      one Session from three families; open, stop, watch, launch
 web/src/lib/kinds.ts         the kinds and what each create route takes (no imports: the build reads it)
 web/src/lib/profiles.ts      the profile checker, and the custom form's parsing
+web/src/lib/settings.ts      the site's settings, and the Start form's menu
 web/src/lib/poll.ts          visibility-aware polling
 web/src/components/          StartForm, SessionList, Progress, StopButton
 web/src/app.tsx              the shell: identity, the two views

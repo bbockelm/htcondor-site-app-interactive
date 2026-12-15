@@ -7,3 +7,73 @@
 name: Interactive sessions
 description: Start JupyterLab, VS Code, a desktop or a terminal on this access point, and get back to the ones already running.
 icon: terminal
+
+# Settings a site sets as HTTP_API_SITE_APP_<ID>_<NAME> in the access
+# point's configuration. README.md, 'Settings', explains each.
+settings:
+  - name: APPS
+    description: "The Start menu, in order: app names (jupyter, vscode, desktop, terminal) and server profile ids, separated by commas or spaces. A named profile gets its own entry. Unset: every app this access point offers, in its order."
+    default: "jupyter, vscode, desktop, terminal"
+  - name: JUPYTER_IMAGE
+    description: "Custom JupyterLab form: the container image filled in. Unset: the first JupyterLab profile's, else the default."
+    default: "quay.io/jupyter/scipy-notebook:latest"
+  - name: JUPYTER_CPUS
+    description: "Custom JupyterLab form: CPUs, a whole number from 1 to 64. Unset: the first JupyterLab profile's, else the default."
+    default: "2"
+  - name: JUPYTER_MEMORY
+    description: "Custom JupyterLab form: memory in GB (decimals allowed), 0.25 to 256. Unset: the first JupyterLab profile's, else the default."
+    default: "4"
+  - name: JUPYTER_DISK
+    description: "Custom JupyterLab form: disk in GB (decimals allowed), 0.25 to 1024. Unset: the first JupyterLab profile's, else the default."
+    default: "4"
+  - name: JUPYTER_GPUS
+    description: "Custom JupyterLab form: GPUs, a whole number from 0 to 16. Unset: the first JupyterLab profile's, else the default."
+    default: "0"
+  - name: JUPYTER_SUBMIT_LINES
+    description: "Custom JupyterLab form, Advanced: additional submit file lines filled in. Separate lines with \\n."
+    default: ""
+  - name: VSCODE_IMAGE
+    description: "Custom VS Code form: the container image filled in. Unset: the first VS Code profile's; with none, blank, which is the access point's own image."
+    default: ""
+  - name: VSCODE_CPUS
+    description: "Custom VS Code form: CPUs, a whole number from 1 to 64. Unset: the first VS Code profile's, else the default."
+    default: "1"
+  - name: VSCODE_MEMORY
+    description: "Custom VS Code form: memory in GB (decimals allowed), 0.25 to 256. Unset: the first VS Code profile's, else the default."
+    default: "4"
+  - name: VSCODE_DISK
+    description: "Custom VS Code form: disk in GB (decimals allowed), 0.25 to 1024. Unset: the first VS Code profile's, else the default."
+    default: "10"
+  - name: VSCODE_SUBMIT_LINES
+    description: "Custom VS Code form, Advanced: additional submit file lines filled in. Separate lines with \\n."
+    default: ""
+  - name: DESKTOP_IMAGE
+    description: "Custom desktop form: the container image filled in. Unset: the first desktop profile's; with none, blank, which is the access point's own image."
+    default: ""
+  - name: DESKTOP_CPUS
+    description: "Custom desktop form: CPUs, a whole number from 1 to 64. Unset: the first desktop profile's, else the default."
+    default: "2"
+  - name: DESKTOP_MEMORY
+    description: "Custom desktop form: memory in GB (decimals allowed), 0.25 to 256. Unset: the first desktop profile's, else the default."
+    default: "8"
+  - name: DESKTOP_DISK
+    description: "Custom desktop form: disk in GB (decimals allowed), 0.25 to 1024. Unset: the first desktop profile's, else the default."
+    default: "20"
+  - name: DESKTOP_SUBMIT_LINES
+    description: "Custom desktop form, Advanced: additional submit file lines filled in. Separate lines with \\n."
+    default: ""
+  - name: TERMINAL_CPUS
+    description: "Custom terminal form: CPUs, a whole number from 1 to 64. Unset: the first terminal profile's, else the default."
+    default: "1"
+  - name: TERMINAL_MEMORY
+    description: "Custom terminal form: memory in GB (decimals allowed), 0.25 to 256. Unset: the first terminal profile's, else the default."
+    default: "1"
+  - name: TERMINAL_DISK
+    description: "Custom terminal form: disk in GB (decimals allowed), 0.25 to 1024. Unset: the first terminal profile's, else the default."
+    default: "8"
+  - name: TERMINAL_GPUS
+    description: "Custom terminal form: GPUs, a whole number from 0 to 16. Unset: the first terminal profile's, else the default."
+    default: "0"
+  - name: TERMINAL_SUBMIT_LINES
+    description: "Custom terminal form, Advanced: additional submit file lines filled in. Separate lines with \\n."
+    default: ""

@@ -12,6 +12,12 @@ export interface HTCondorApp {
   base: string;
   /** The name from app.yaml. */
   name: string;
+  /**
+   * The settings app.yaml declares that the site has set, by name, as
+   * written (HTTP_API_SITE_APP_<ID>_<NAME>). Absent on servers from
+   * before site settings. Read with lib/settings.ts.
+   */
+  settings?: Record<string, string>;
 }
 
 declare global {
