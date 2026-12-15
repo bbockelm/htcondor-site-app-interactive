@@ -210,6 +210,17 @@ test('a session with no slot says it is waiting, for how long, and can be stoppe
   await expect(current).toContainText(/\d+:\d\d/);
   await expect(page.getByTestId('progress-phase')).toContainText('Waiting for a slot to match the requested session');
 
+  // Why: closed until asked, then the server's analysis of the pool, in words.
+  const why = page.getByTestId('why-waiting');
+  await expect(why).not.toHaveAttribute('open');
+  await why.getByText('Why is this taking a while?').click();
+  const answer = why.getByTestId('why-answer');
+  await expect(answer).toBeVisible({ timeout: 45_000 });
+  await expect(answer).toContainText(/slots? (in the pool|are available)|cannot answer/);
+  await expect(answer).not.toContainText(/TARGET|MY\.|Request[A-Z]/);
+  const jobHref = await page.getByTestId('job-link').getAttribute('href');
+  await expect(why.getByTestId('why-job-link')).toHaveAttribute('href', jobHref!);
+
   // The list says the same, and offers progress rather than Open.
   await page.getByRole('link', { name: '← All sessions' }).click();
   const row = page.locator(`[data-testid="session-row"][data-kind="${kind}"]`);

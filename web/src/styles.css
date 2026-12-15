@@ -149,3 +149,12 @@ ol.steps li.current .meta { font-weight: 400; font-variant-numeric: tabular-nums
 /* The job behind a session: there for whoever wants it, not competing with Open. */
 a.job-link { color: inherit; text-decoration: underline; text-decoration-color: var(--line); }
 a.job-link:hover { color: var(--accent); text-decoration-color: currentColor; }
+
+/* "Why is this taking a while?": closed until asked. */
+details.why { border: 1px solid var(--line); border-radius: var(--radius); padding: .5rem .75rem; margin: 0 0 1rem; }
+details.why summary { cursor: pointer; }
+details.why .why-body p { margin: .5rem 0 0; }
+button.link {
+  background: none; border: none; padding: 0; color: var(--accent);
+  text-decoration: underline; font-size: inherit; cursor: pointer;
+}

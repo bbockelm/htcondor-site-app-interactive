@@ -26,6 +26,7 @@ import {
 } from '../lib/stages';
 import { JobLink } from './JobLink';
 import { StopButton } from './StopButton';
+import { WhyWaiting } from './WhyWaiting';
 
 const STEPS: { label: string; phases: Phase[] }[] = [
   { label: 'Submitted', phases: ['submitted'] },
@@ -232,6 +233,7 @@ export function Progress({
       <p className="phase-note" role="status" aria-live="polite" data-testid="progress-phase">
         {phaseNote(phase, kind)}
       </p>
+      {phase === 'waiting' && session?.jobId && <WhyWaiting jobId={session.jobId} />}
       {error && (
         <p className="notice error" data-testid="error">
           Could not check on it: {error}. Trying again.

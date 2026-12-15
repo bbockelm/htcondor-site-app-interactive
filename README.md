@@ -4,7 +4,7 @@ A site app for an HTCondor access point that gives people one place to start and
 
 - **Your sessions:** every running or pending session of yours, of every kind, newest first: waiting for a slot (and for how long), starting, running, or held (and why). **Open** goes to the session; **Stop** ends it, after asking.
 - **Start a session:** choose the app (only those this access point offers), then one of the profiles your site set up for it, or **Custom** to pick the image and resources yourself. A name is optional and shows in the list.
-- **Progress:** after starting, a page follows it from submitted to waiting for a slot to starting to ready, with a clock on the step it is in and how long each finished step took, then offers **Open**.
+- **Progress:** after starting, a page follows it from submitted to waiting for a slot to starting to ready, with a clock on the step it is in and how long each finished step took, then offers **Open**. While it waits for a slot, **Why is this taking a while?** asks the access point how many slots in the pool could run it, and says what to change when none can.
 
 Opening a session opens a new tab at the access point's own page for it (`/interactive/jupyter/<id>`, `/interactive/vscode/<id>`, `/interactive/desktop/<id>`, `/interactive/terminal/<job>`), full-frame (`?frame=full`), which hosts the viewer. This app holds no viewer of its own. Each session's job links to its page in the console (`/jobs/<cluster.proc>`).
 

@@ -188,6 +188,43 @@ export interface AppCreateRequest {
   submit_lines?: string;
 }
 
+// --- Match analysis --------------------------------------------------
+
+/**
+ * GET /jobs/{id}/match-analysis: the job's requirements tried against
+ * every slot in the pool. Only what this app reads; the server sends
+ * more (webapi/matchanalyzer/types.go in golang-htcondor).
+ */
+export interface MatchAnalysis {
+  job_id: string;
+  result: {
+    total_slots: number;
+    full_matches: number;
+    predicates: MatchPredicate[];
+    /** -1 when no single requirement is the one narrowing the most. */
+    narrowing_predicate_index: number;
+  };
+}
+
+export interface MatchPredicate {
+  index: number;
+  /** The requirement as written. Not for people who do not write them. */
+  source: string;
+  matched: number;
+  not_matched: number;
+  /** How many more slots would match without this requirement alone. */
+  narrowing_score: number;
+  /** For a requirement comparing a slot's resource to the job's request. */
+  resource_suggestion?: {
+    /** RequestMemory (MB), RequestDisk (KiB), RequestCpus, RequestGPUs. */
+    job_attribute: string;
+    slot_attribute: string;
+    current_value?: string;
+    operator: string;
+    options: { new_value: string; additional_matches: number }[];
+  };
+}
+
 // --- Terminals -------------------------------------------------------
 
 /** One terminal, as GET /interactive/terminal returns it. */
@@ -295,6 +332,13 @@ export const api = {
      * it records (QDate, JobCurrentStartDate); see lib/stages.ts.
      */
     get: (jobId: string) => request<Record<string, unknown>>(`/jobs/${encodeURIComponent(jobId)}`),
+    /**
+     * Why a job has no slot yet. Costly on the server (it reads the
+     * whole pool), so only ever on a person's request. Null where the
+     * server cannot answer: no such route, or no such job.
+     */
+    matchAnalysis: (jobId: string) =>
+      optionalRequest(`/jobs/${encodeURIComponent(jobId)}/match-analysis`) as Promise<MatchAnalysis | null>,
     /**
      * Remove one job (condor_rm). How a JupyterLab session or a terminal
      * is ended: neither has a DELETE of its own, and the console ends
