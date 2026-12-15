@@ -55,6 +55,7 @@ The bundle file is the site's to edit; README.md documents its fields. `web/src/
 - **Poll gently, and not at all when hidden.** `lib/poll.ts`: one tick at a time, none while `document.visibilityState` is hidden, one at once when the tab comes back. The list polls every 10 s, the progress view every 3 s.
 - **Order is newest first and total.** None of the list routes promises an order and the list is polled; ties are broken by key so rows do not swap under the cursor.
 - **Routing is a query parameter** (`?session=<kind>:<id>`), built from `app.base`, so a reload of the progress view asks for the same `index.html`.
+- **Step times come from the job.** `GET /jobs/{id}` is read once per step for `QDate` and `JobCurrentStartDate` (and, for a terminal, `JobCurrentStartExecutingDate`, which is when it is ready); that is what keeps the clocks right across a reload. When JupyterLab, VS Code or a desktop began answering is known only to the browser that saw it, and is kept in its storage. A step whose start or end nobody knows is left out (`lib/stages.ts`).
 - **A wait is normal.** Say "Waiting for a slot" and for how long. A hold says why in the server's words. Never show a raw `HoldReasonCode`; code 16 (spooling input) is part of every submit, not a hold.
 
 ## Platform constraints

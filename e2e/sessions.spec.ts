@@ -114,6 +114,12 @@ test('a terminal starts, is listed as running, and is stopped from the list', as
     'href',
     `/jobs/${encodeURIComponent(jobId)}`,
   );
+  // How long each step took, from the job's own times: the same after a reload.
+  const times = /^Waited for a slot: \d+[hms].* · Started in: \d+[hms]/;
+  await expect(page.getByTestId('stage-times')).toHaveText(times);
+  const before = await page.getByTestId('stage-times').textContent();
+  await page.reload();
+  await expect(page.getByTestId('stage-times')).toHaveText(before!);
   expect(await violations()).toEqual([]);
 
   // In the list it is running, and opens at the console's page for it.
@@ -319,6 +325,13 @@ test('a desktop is offered when the server names it, and opens at its console pa
   await expect(page.getByTestId('start')).toHaveText('Start QGIS desktop');
   await page.getByTestId('start').click();
   await expect(page.getByRole('heading', { name: 'Starting QGIS desktop' })).toBeVisible();
+  // Starting has its clock too, and once ready both steps say how long
+  // they took: here from what the browser saw, as there is no such job.
+  const current = page.getByTestId('steps').locator('[aria-current="step"]');
+  await expect(current).toContainText(/Starting · \d+:\d\d/);
+  await expect(page.getByTestId('stage-times')).toHaveText(
+    /^Waited for a slot: \d+s · Started in: \d+s$/,
+  );
   expect(posted).toEqual({
     type: 'desktop',
     image: 'docker://hub.osg-htc.org/bbockelm_public/qgis-desktop-poc:20261214',

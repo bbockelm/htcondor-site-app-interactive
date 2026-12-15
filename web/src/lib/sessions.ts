@@ -73,6 +73,8 @@ export interface Session {
   detail?: string;
   /** When it was submitted, in milliseconds. */
   submittedAt?: number;
+  /** When its program started, in milliseconds, where the route reports it. */
+  executingAt?: number;
   image?: string;
   /** What the user called it, where the server stored a name. */
   displayName?: string;
@@ -95,6 +97,11 @@ function parseTime(s: string | undefined): number | undefined {
   if (!s) return undefined;
   const t = Date.parse(s);
   return Number.isNaN(t) ? undefined : t;
+}
+
+/** Seconds since the epoch to milliseconds; nothing for nothing (or zero). */
+function seconds(s: number | undefined): number | undefined {
+  return s ? s * 1000 : undefined;
 }
 
 /** The phase of a job from its JobStatus, for the kinds that report one. */
@@ -137,6 +144,7 @@ export function fromJupyter(j: JupyterInstance): Session {
     phase,
     detail: phase === 'held' ? j.hold_reason : undefined,
     submittedAt: parseTime(j.created_at),
+    executingAt: seconds(j.job_current_start_executing_date),
     image: j.image,
     displayName: j.display_name || undefined,
     proxyPath: j.proxy_path,
@@ -188,6 +196,7 @@ export function fromTerminal(t: TerminalSummary): Session {
     phase: jobPhase(t.job_status, t.job_current_start_executing_date, t.hold_reason_code),
     detail: t.hold_reason,
     submittedAt: parseTime(t.submitted_at),
+    executingAt: seconds(t.job_current_start_executing_date),
     displayName: t.display_name || undefined,
     name: t.kind === 'session' ? t.name : undefined,
   };

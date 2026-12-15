@@ -1,16 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
-import { formatElapsed } from '../lib/format';
+import { api } from '../lib/api';
+import { formatElapsed, formatSpan } from '../lib/format';
 import { sessionKindLabel, sessionName, sessionTitle } from '../lib/describe';
 import { usePolling } from '../lib/poll';
 import { routeUrl } from '../lib/route';
 import {
   fetchSession,
   openPath,
+  sessionKey,
   stopSession,
   type Kind,
   type Phase,
   type Session,
 } from '../lib/sessions';
+import {
+  jobTimes,
+  observe,
+  phaseRank,
+  rememberSeen,
+  seenFor,
+  stageClocks,
+  stageTimes,
+  type JobTimes,
+  type Seen,
+} from '../lib/stages';
 import { JobLink } from './JobLink';
 import { StopButton } from './StopButton';
 
@@ -57,6 +70,13 @@ export function Progress({
   const [now, setNow] = useState(() => Date.now());
   const firstAsked = useRef(Date.now());
   const seen = useRef(Boolean(initial));
+  // When this browser saw it reach each step, kept across reloads; and
+  // the phase it was last seen in, to tell a step happening from a
+  // step that had already happened when the page opened.
+  const key = sessionKey({ kind, id });
+  const seenAt = useRef<Seen>(seenFor(key));
+  const lastPhase = useRef<Phase | undefined>(initial?.phase);
+  const [job, setJob] = useState<JobTimes>({});
 
   usePolling(
     async () => {
@@ -65,6 +85,12 @@ export function Progress({
         setError(null);
         if (s) {
           seen.current = true;
+          const observed = observe(lastPhase.current, s.phase, Date.now(), seenAt.current);
+          if (observed !== seenAt.current) {
+            seenAt.current = observed;
+            rememberSeen(key, observed);
+          }
+          lastPhase.current = s.phase;
           // A launch knows when it was sent; a list read may not carry it yet.
           setSession((prev) => ({ ...s, submittedAt: s.submittedAt ?? prev?.submittedAt }));
           setGone(s.phase === 'ended');
@@ -106,7 +132,40 @@ export function Progress({
 
   const phase: Phase = gone ? 'ended' : (session?.phase ?? 'submitted');
   const stepIndex = STEPS.findIndex((s) => s.phases.includes(phase));
-  const started = session?.submittedAt ?? firstAsked.current;
+
+  // The job's own times, read again at each step: they are what make
+  // the clocks right after a reload.
+  const rank = phaseRank(phase);
+  const jobId = session?.jobId;
+  useEffect(() => {
+    if (!jobId || rank < 0) return undefined;
+    let live = true;
+    api.jobs.get(jobId).then(
+      (ad) => live && setJob(jobTimes(ad)),
+      () => {
+        /* the job's times are a nicety; the session's own are used */
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [jobId, rank]);
+
+  const clocks = stageClocks(
+    phase,
+    stageTimes(
+      kind,
+      phase,
+      { submittedAt: session?.submittedAt ?? firstAsked.current, executingAt: session?.executingAt },
+      job,
+      seenAt.current,
+    ),
+    now,
+  );
+  const finished = [
+    clocks.waiting?.done && `Waited for a slot: ${formatSpan(clocks.waiting.ms)}`,
+    clocks.starting?.done && `Started in: ${formatSpan(clocks.starting.ms)}`,
+  ].filter(Boolean);
 
   return (
     <section aria-labelledby="progress-h" data-testid="progress">
@@ -154,12 +213,20 @@ export function Progress({
               aria-current={i === stepIndex ? 'step' : undefined}
             >
               <span className="step-label">{s.label}</span>
-              {i === stepIndex && s.label === 'Waiting for a slot' && (
-                <span className="meta"> · {formatElapsed(now - started)}</span>
+              {i === stepIndex && s.label === 'Waiting for a slot' && clocks.waiting && (
+                <span className="meta"> · {formatElapsed(clocks.waiting.ms)}</span>
+              )}
+              {i === stepIndex && s.label === 'Starting' && clocks.starting && (
+                <span className="meta"> · {formatElapsed(clocks.starting.ms)}</span>
               )}
             </li>
           ))}
         </ol>
+      )}
+      {finished.length > 0 && phase !== 'held' && phase !== 'ended' && (
+        <p className="meta" data-testid="stage-times">
+          {finished.join(' · ')}
+        </p>
       )}
 
       <p className="phase-note" role="status" aria-live="polite" data-testid="progress-phase">

@@ -291,6 +291,11 @@ export const api = {
 
   jobs: {
     /**
+     * One job's whole ad, as attribute name to value. Read for the times
+     * it records (QDate, JobCurrentStartDate); see lib/stages.ts.
+     */
+    get: (jobId: string) => request<Record<string, unknown>>(`/jobs/${encodeURIComponent(jobId)}`),
+    /**
      * Remove one job (condor_rm). How a JupyterLab session or a terminal
      * is ended: neither has a DELETE of its own, and the console ends
      * them by removing the job too.
