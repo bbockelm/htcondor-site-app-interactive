@@ -7,6 +7,8 @@
 declare global {
   interface Window {
     __HTCONDOR_APP__?: { id: string; base: string; name: string };
+    /** CSP violations seen by the page; see fixtures/csp.ts. */
+    __cspViolations?: string[];
   }
 }
 
