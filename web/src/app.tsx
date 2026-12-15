@@ -1,21 +1,76 @@
-// The app shell.
+// The app shell: who is looking, what this access point offers, and
+// which of the two views to show -- the list with the Start form, or
+// one session on its way up.
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from './lib/api';
 import { app, siteProvidesNavigation, type Identity } from './lib/htcondor';
+import { rememberLabel } from './lib/labels';
+import { usePolling } from './lib/poll';
+import { loadProfiles, type ProfileCheck } from './lib/profiles';
+import { parseRoute, routeUrl, type Route } from './lib/route';
+import {
+  launch,
+  listSessions,
+  offeredKinds,
+  sessionKey,
+  stopSession,
+  type LaunchSpec,
+  type Session,
+} from './lib/sessions';
+import { Progress } from './components/Progress';
+import { SessionList } from './components/SessionList';
+import { StartForm } from './components/StartForm';
+
+// "Gently": the list is a schedd query per family, for a page that may
+// sit open all day. The progress view, which somebody is watching,
+// asks more often.
+const LIST_INTERVAL_MS = 10_000;
+const STOP_HIDE_MS = 60_000;
 
 export function App() {
   const [me, setMe] = useState<Identity | null>(null);
+  const [profiles, setProfiles] = useState<ProfileCheck | null>(null);
+  const [route, setRoute] = useState<Route>(() => parseRoute(window.location.search));
+  // The session a launch just returned, handed to the progress view so
+  // its first paint says something.
+  const [launched, setLaunched] = useState<Session | undefined>();
 
   useEffect(() => {
-    api.me().then(setMe).catch(() => setMe({ authenticated: false }));
+    api
+      .me()
+      .then(setMe)
+      .catch(() => setMe({ authenticated: false }));
+    loadProfiles().then(setProfiles);
+    const onPop = () => setRoute(parseRoute(window.location.search));
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
   }, []);
+
+  const go = useCallback((r: Route, initial?: Session) => {
+    setLaunched(initial);
+    window.history.pushState(null, '', routeUrl(r));
+    setRoute(r);
+    window.scrollTo(0, 0);
+  }, []);
+
+  const onLaunch = useCallback(
+    async (spec: LaunchSpec, label: string) => {
+      const s = await launch(spec);
+      rememberLabel(sessionKey(s), label);
+      go({ view: 'progress', kind: s.kind, id: s.id }, s);
+    },
+    [go],
+  );
 
   return (
     <main>
       <h1>{app.name}</h1>
       <p className="lede">
         {me?.authenticated ? `Signed in as ${me.username}.` : 'Loading…'}
+        {/* A way out, when the access point did not provide one. A
+            current server draws a bar across the top of every site app
+            with this link in it; an older one draws nothing. */}
         {!siteProvidesNavigation() && (
           <>
             {' '}
@@ -25,6 +80,111 @@ export function App() {
           </>
         )}
       </p>
+
+      {route.view === 'progress' ? (
+        <Progress
+          key={`${route.kind}:${route.id}`}
+          kind={route.kind}
+          id={route.id}
+          initial={launched}
+          onDone={() => go({ view: 'home' })}
+        />
+      ) : (
+        <Home
+          me={me}
+          profiles={profiles}
+          onLaunch={onLaunch}
+          onProgress={(s) => go({ view: 'progress', kind: s.kind, id: s.id }, s)}
+        />
+      )}
     </main>
+  );
+}
+
+function Home({
+  me,
+  profiles,
+  onLaunch,
+  onProgress,
+}: {
+  me: Identity | null;
+  profiles: ProfileCheck | null;
+  onLaunch: (spec: LaunchSpec, label: string) => Promise<void>;
+  onProgress: (s: Session) => void;
+}) {
+  const [sessions, setSessions] = useState<Session[] | null>(null);
+  const [errors, setErrors] = useState<string[]>([]);
+  // Sessions this page has just stopped, and when. The schedd takes a
+  // moment to let go of a removed job, so without this the row stays
+  // put and reads as a Stop that did nothing. Hidden for a minute only:
+  // a removal that did not take shows up again rather than vanishing.
+  const [stopped, setStopped] = useState<Record<string, number>>({});
+  const [now, setNow] = useState(() => Date.now());
+
+  const refresh = useCallback(async () => {
+    try {
+      const r = await listSessions();
+      setSessions(r.sessions);
+      setErrors(r.errors);
+    } catch (e) {
+      setErrors([e instanceof Error ? e.message : String(e)]);
+    }
+    setNow(Date.now());
+  }, []);
+
+  usePolling(refresh, LIST_INTERVAL_MS);
+
+  const shown = (sessions ?? []).filter((s) => {
+    const at = stopped[sessionKey(s)];
+    return at === undefined || now - at > STOP_HIDE_MS;
+  });
+
+  return (
+    <>
+      <section aria-labelledby="sessions-h">
+        <h2 id="sessions-h">Your sessions</h2>
+        {errors.map((e) => (
+          <p key={e} className="notice error" role="alert">
+            {e}
+          </p>
+        ))}
+        {sessions === null ? (
+          <p className="meta">Loading…</p>
+        ) : shown.length === 0 ? (
+          <p className="meta" data-testid="no-sessions">
+            Nothing running. Start one below.
+          </p>
+        ) : (
+          <SessionList
+            sessions={shown}
+            now={now}
+            onProgress={onProgress}
+            onStop={async (s) => {
+              await stopSession(s);
+              setStopped((prev) => ({ ...prev, [sessionKey(s)]: Date.now() }));
+            }}
+          />
+        )}
+      </section>
+
+      <section aria-labelledby="start-h">
+        <h2 id="start-h">Start a session</h2>
+        {me && profiles ? (
+          <StartForm offered={offeredKinds(me)} config={profiles.config} onLaunch={onLaunch} />
+        ) : (
+          <p className="meta">Loading…</p>
+        )}
+        {profiles && profiles.errors.length > 0 && (
+          <div className="notice" data-testid="profile-errors">
+            <p>Some of this app’s profiles could not be used:</p>
+            <ul>
+              {profiles.errors.map((e) => (
+                <li key={e}>{e}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
+    </>
   );
 }

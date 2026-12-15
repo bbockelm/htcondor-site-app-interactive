@@ -1,0 +1,183 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { StartForm } from './StartForm';
+import { validateProfiles, type ProfileConfig } from '../lib/profiles';
+import type { Kind, LaunchSpec } from '../lib/sessions';
+import shippedJson from '../../public/profiles.json';
+
+// A real React root in jsdom, driven through DOM events: what is under
+// test is how the form behaves while somebody types, which a string
+// render cannot show.
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const config: ProfileConfig = validateProfiles(shippedJson).config;
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+function render(
+  offered: Kind[],
+  onLaunch: (spec: LaunchSpec, label: string) => Promise<void> = async () => {},
+) {
+  act(() => root.render(<StartForm offered={offered} config={config} onLaunch={onLaunch} />));
+}
+
+const $ = <T extends Element = HTMLElement>(testid: string) =>
+  container.querySelector<T>(`[data-testid="${testid}"]`);
+
+function choose(select: HTMLSelectElement, value: string) {
+  act(() => {
+    select.value = value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+/** Type as a browser does: the value changes, then React hears an input event. */
+function type(input: HTMLInputElement, value: string) {
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  act(() => {
+    set.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+function click(el: HTMLElement) {
+  act(() => el.click());
+}
+
+async function submit() {
+  await act(async () => {
+    $('start')!.click();
+  });
+}
+
+const options = () => [...$<HTMLSelectElement>('kind')!.options].map((o) => o.value);
+
+describe('the Start form', () => {
+  it('lists only the kinds this access point offers', () => {
+    render(['jupyter', 'vscode', 'terminal']);
+    expect(options()).toEqual(['jupyter', 'vscode', 'terminal']);
+  });
+
+  it('lists a desktop where the server offers one', () => {
+    render(['jupyter', 'vscode', 'terminal', 'desktop']);
+    expect(options()).toContain('desktop');
+  });
+
+  it('shows the profiles for the chosen kind, and starts the chosen one', async () => {
+    const onLaunch = vi.fn(async () => {});
+    render(['jupyter', 'desktop'], onLaunch);
+    choose($<HTMLSelectElement>('kind')!, 'desktop');
+    expect($('profile-qgis-desktop')).not.toBeNull();
+    expect($('profile-jupyterlab')).toBeNull();
+    expect($('start')!.textContent).toBe('Start QGIS desktop');
+    await submit();
+    expect(onLaunch).toHaveBeenCalledWith(
+      {
+        kind: 'desktop',
+        image: 'osdf:///chtc/staging/b/bbockelm/qgis-desktop-poc.sif',
+        cpus: 2,
+        memory_mb: 8192,
+        disk_mb: 30000,
+        gpus: undefined,
+        submit_lines: undefined,
+      },
+      'QGIS desktop',
+    );
+  });
+
+  it('says so when the site offers nothing', () => {
+    render([]);
+    expect($('nothing-offered')!.textContent).toMatch(/does not offer interactive sessions/);
+  });
+
+  it('shows the server’s refusal where the button is', async () => {
+    render(['jupyter'], async () => {
+      throw new Error('JupyterLab sessions are not offered by this access point.');
+    });
+    await submit();
+    expect($('error')!.textContent).toBe('JupyterLab sessions are not offered by this access point.');
+    expect($('error')!.getAttribute('role')).toBe('alert');
+  });
+
+  describe('Custom', () => {
+    it('keeps exactly what is typed, keystroke by keystroke', () => {
+      render(['jupyter']);
+      click($('profile-custom')!);
+      const cpus = $<HTMLInputElement>('custom-cpus')!;
+      // The console's number fields clamp each keystroke, so clearing a
+      // field to type "12" produced "1" and then something else.
+      type(cpus, '');
+      expect(cpus.value).toBe('');
+      type(cpus, '1');
+      expect(cpus.value).toBe('1');
+      type(cpus, '12');
+      expect(cpus.value).toBe('12');
+      const mem = $<HTMLInputElement>('custom-memory')!;
+      type(mem, '0');
+      type(mem, '0.');
+      expect(mem.value).toBe('0.');
+      type(mem, '0.5');
+      expect(mem.value).toBe('0.5');
+      // Out of range: kept as typed, not corrected.
+      type(cpus, '999');
+      expect(cpus.value).toBe('999');
+    });
+
+    it('explains a bad value on submit, by the field, and starts nothing', async () => {
+      const onLaunch = vi.fn(async () => {});
+      render(['jupyter'], onLaunch);
+      click($('profile-custom')!);
+      const cpus = $<HTMLInputElement>('custom-cpus')!;
+      type(cpus, '999');
+      expect(container.querySelector('.field-error')).toBeNull(); // not while typing
+      await submit();
+      expect(onLaunch).not.toHaveBeenCalled();
+      expect(cpus.getAttribute('aria-invalid')).toBe('true');
+      const errId = cpus.getAttribute('aria-describedby')!;
+      expect(document.getElementById(errId)!.textContent).toBe('Between 1 and 64.');
+      expect(cpus.value).toBe('999');
+    });
+
+    it('sends what was typed, in MB', async () => {
+      const onLaunch = vi.fn(async () => {});
+      render(['vscode'], onLaunch);
+      click($('profile-custom')!);
+      type($<HTMLInputElement>('custom-image')!, 'ghcr.io/coder/code-server:4.96.4');
+      type($<HTMLInputElement>('custom-cpus')!, '4');
+      type($<HTMLInputElement>('custom-memory')!, '6');
+      type($<HTMLInputElement>('custom-disk')!, '20');
+      expect($('custom-gpus')).toBeNull(); // the apps route takes no GPU
+      await submit();
+      expect(onLaunch).toHaveBeenCalledWith(
+        {
+          kind: 'vscode',
+          image: 'ghcr.io/coder/code-server:4.96.4',
+          cpus: 4,
+          memory_mb: 6144,
+          disk_mb: 20480,
+          gpus: undefined,
+        },
+        'VS Code (custom)',
+      );
+    });
+
+    it('asks a terminal for no image', () => {
+      render(['terminal']);
+      click($('profile-custom')!);
+      expect($('custom-image')).toBeNull();
+      expect($('custom-gpus')).not.toBeNull();
+    });
+  });
+});

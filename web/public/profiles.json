@@ -46,7 +46,7 @@
       "id": "terminal",
       "type": "terminal",
       "label": "Terminal",
-      "description": "A shell on a machine in the pool. It ends a few minutes after you close its tab.",
+      "description": "A shell on a machine in the pool. It ends when you close its tab.",
       "cpus": 1,
       "memory_mb": 2048,
       "disk_mb": 8192
