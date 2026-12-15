@@ -106,6 +106,13 @@ describe('where the profiles come from', () => {
     expect(s.config.profiles).toEqual([]);
   });
 
+  it('asks again after a failure a restarting server gives, and not after a refusal', async () => {
+    serve(() => json({ error: 'Bad Gateway' }, 502));
+    expect((await loadProfileState()).retry).toBe(true);
+    serve(() => json({ error: 'not yours' }, 403));
+    expect((await loadProfileState()).retry).toBe(false);
+  });
+
   it("governs Custom by the bundle's allow_custom, whatever the source", async () => {
     serve(() => json({ profiles: [QGIS] }), { ...BUNDLE, allow_custom: false });
     expect((await loadProfileState()).config.allowCustom).toBe(false);

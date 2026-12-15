@@ -16,6 +16,7 @@
 // also loaded by the build, in Node.
 
 import { api } from './api';
+import { isTransient } from './reconnect';
 import { loadProfiles, parseServerProfiles, type ProfileConfig } from './profiles';
 
 export interface ProfileState {
@@ -24,6 +25,8 @@ export interface ProfileState {
   errors: string[];
   /** The server's profiles could not be read, for a reason other than not having them. */
   serverError?: string;
+  /** That failure is the kind a restarting server gives, and worth asking again. */
+  retry?: boolean;
 }
 
 export async function loadProfileState(bundleUrl?: string): Promise<ProfileState> {
@@ -49,5 +52,6 @@ export async function loadProfileState(bundleUrl?: string): Promise<ProfileState
     config: { source: 'server', profiles: [], allowCustom },
     errors: [],
     serverError: `Could not read this access point's profiles: ${msg}`,
+    retry: isTransient(server.e),
   };
 }

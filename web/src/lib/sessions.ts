@@ -16,6 +16,16 @@ import {
 } from './api';
 import type { Identity } from './htcondor';
 import { KINDS, isKind, type Kind, type LaunchSpec } from './kinds';
+import {
+  PRESENT,
+  STILL_FAILING_MS,
+  absentForGood,
+  isNotFound,
+  isTransient,
+  messageOf,
+  miss,
+  type Absence,
+} from './reconnect';
 
 export {
   KINDS,
@@ -71,6 +81,14 @@ export interface Session {
   phase: Phase;
   /** A hold reason, or what a wait is for. Server text, to be shown as is. */
   detail?: string;
+  /**
+   * Its input files are still being sent to the access point. The job
+   * is held while they are (HoldReasonCode 16), but that is part of
+   * submitting, so the phase is `submitted`, never `held`.
+   */
+  spooling?: boolean;
+  /** Why it is held, where known: HoldReasonCode. Never shown. */
+  holdCode?: number;
   /** When it was submitted, in milliseconds. */
   submittedAt?: number;
   /** When its program started, in milliseconds, where the route reports it. */
@@ -91,7 +109,19 @@ export function sessionKey(s: Pick<Session, 'kind' | 'id'>): string {
 
 // HoldReasonCode 16, SpoolingInput: every spooled job is held under it
 // between submit and the end of its input transfer. Not a failure.
-const SPOOLING_INPUT = 16;
+export const SPOOLING_INPUT = 16;
+
+/** What a summary says about a hold, for the Session. */
+function holdFields(
+  phase: Phase,
+  status: number | undefined,
+  code: number | undefined,
+  reason: string | undefined,
+): Pick<Session, 'detail' | 'spooling' | 'holdCode'> {
+  if (status === 5 && code === SPOOLING_INPUT) return { spooling: true, holdCode: code };
+  if (phase !== 'held') return {};
+  return { detail: reason || undefined, holdCode: code || undefined };
+}
 
 function parseTime(s: string | undefined): number | undefined {
   if (!s) return undefined;
@@ -142,7 +172,7 @@ export function fromJupyter(j: JupyterInstance): Session {
     id: j.instance_id,
     jobId: j.job_id || (j.cluster_id ? `${j.cluster_id}.0` : undefined),
     phase,
-    detail: phase === 'held' ? j.hold_reason : undefined,
+    ...holdFields(phase, j.job_status, j.hold_reason_code, j.hold_reason),
     submittedAt: parseTime(j.created_at),
     executingAt: seconds(j.job_current_start_executing_date),
     image: j.image,
@@ -172,10 +202,19 @@ export function fromApp(a: AppSummary): Session | undefined {
       phase = 'running';
       break;
     case 'held':
+      // Possibly only sending its files: the summary does not carry the
+      // hold's code, so settleHold asks the job.
       phase = 'held';
       break;
-    default:
+    case 'ended':
+    case 'removed':
+    case 'completed':
       phase = 'ended';
+      break;
+    default:
+      // A state this app does not know is not an end: only the server
+      // saying so is.
+      phase = 'submitted';
   }
   return {
     kind,
@@ -189,12 +228,13 @@ export function fromApp(a: AppSummary): Session | undefined {
 }
 
 export function fromTerminal(t: TerminalSummary): Session {
+  const phase = jobPhase(t.job_status, t.job_current_start_executing_date, t.hold_reason_code);
   return {
     kind: 'terminal',
     id: t.job_id,
     jobId: t.job_id,
-    phase: jobPhase(t.job_status, t.job_current_start_executing_date, t.hold_reason_code),
-    detail: t.hold_reason,
+    phase,
+    ...holdFields(phase, t.job_status, t.hold_reason_code, t.hold_reason),
     submittedAt: parseTime(t.submitted_at),
     executingAt: seconds(t.job_current_start_executing_date),
     displayName: t.display_name || undefined,
@@ -218,11 +258,93 @@ export function compareSessions(a: Session, b: Session): number {
   return ka < kb ? -1 : ka > kb ? 1 : 0;
 }
 
+/** An integer attribute of a job ad, by any case. */
+function adInt(ad: unknown, name: string): number | undefined {
+  if (!ad || typeof ad !== 'object' || Array.isArray(ad)) return undefined;
+  const want = name.toLowerCase();
+  for (const [k, v] of Object.entries(ad as Record<string, unknown>)) {
+    if (k.toLowerCase() !== want) continue;
+    const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : NaN;
+    return Number.isInteger(n) ? n : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * A held session whose summary did not say why, asked of its job.
+ *
+ * The app routes never report HoldReasonCode, and older servers leave it
+ * out elsewhere too; but a job sending its input files is held under
+ * code 16 until they arrive, and that is part of submitting, not a hold
+ * anybody should read about. A job that is no longer there stays held
+ * (its end comes on the next read); any other failure is thrown, to be
+ * retried, rather than guessed at.
+ */
+export async function settleHold(s: Session): Promise<Session> {
+  if (s.phase !== 'held' || s.holdCode !== undefined || !s.jobId) return s;
+  let ad: unknown;
+  try {
+    ad = await api.jobs.get(s.jobId);
+  } catch (e) {
+    if (isNotFound(e)) return s;
+    throw e;
+  }
+  const code = adInt(ad, 'HoldReasonCode');
+  if (code === SPOOLING_INPUT) {
+    return { ...s, phase: 'submitted', spooling: true, detail: undefined, holdCode: code };
+  }
+  return { ...s, holdCode: code };
+}
+
+type Family = 'jupyter' | 'apps' | 'terminals';
+
+/** What the list last knew of one family of routes. */
+export interface FamilyState {
+  sessions: Session[];
+  /** It has answered on this page: a 404 from it now is more likely a restart than a server without it. */
+  answered: boolean;
+  /** A run of 404s since it last answered. */
+  absence: Absence;
+  /** When it last stopped answering, if it has not answered since. */
+  failingSince?: number;
+}
+
 export interface SessionList {
   sessions: Session[];
   /** One line per family that could not be read. The rest are still shown. */
   errors: string[];
+  /** Some family did not answer, the way a restarting server does not. It is asked again next time. */
+  reconnecting: boolean;
+  /**
+   * Whether `sessions` says anything yet. False while no family has
+   * ever answered and the server is not answering: an empty list then
+   * would read as "you have none".
+   */
+  known: boolean;
+  /** Each family's last answer, kept for the next read. */
+  families: Record<Family, FamilyState>;
 }
+
+const FAMILIES: { family: Family; what: string; read: () => Promise<Session[]> }[] = [
+  {
+    family: 'jupyter',
+    what: 'JupyterLab sessions',
+    read: async () => (await api.jupyter.list()).map(fromJupyter),
+  },
+  {
+    family: 'apps',
+    what: 'VS Code and desktop sessions',
+    read: async () =>
+      (await api.apps.list()).map(fromApp).filter((s): s is Session => s !== undefined),
+  },
+  {
+    family: 'terminals',
+    what: 'terminals',
+    read: async () => (await api.terminals.list()).map(fromTerminal),
+  },
+];
+
+const NOTHING_YET: FamilyState = { sessions: [], answered: false, absence: PRESENT };
 
 /**
  * Every live session of the caller's, of every kind.
@@ -232,35 +354,62 @@ export interface SessionList {
  * are still the user's to open and to stop. A family that fails is
  * reported and the others are shown -- an old server without /apps
  * should not empty the page.
+ *
+ * `prev` is the last answer. A family that does not answer this time
+ * keeps the sessions it last reported: one failed request during a
+ * restart of the server is not every session ending. A family that
+ * answered before and now says 404 is believed only once the 404s have
+ * gone on (reconnect.ts); one that has never answered and says 404 is
+ * a server without it.
  */
-export async function listSessions(): Promise<SessionList> {
-  const [jup, apps, terms] = await Promise.allSettled([
-    api.jupyter.list(),
-    api.apps.list(),
-    api.terminals.list(),
-  ]);
-  const sessions: Session[] = [];
+export async function listSessions(prev?: SessionList, now = Date.now()): Promise<SessionList> {
+  const results = await Promise.allSettled(
+    FAMILIES.map(async (f) => Promise.all((await f.read()).map(settleHold))),
+  );
   const errors: string[] = [];
-  const fail = (what: string, r: PromiseRejectedResult) => {
-    // 404 is a server without that family at all: nothing to report.
-    if (r.reason instanceof ApiError && r.reason.status === 404) return;
-    const msg = r.reason instanceof Error ? r.reason.message : String(r.reason);
-    errors.push(`Could not list ${what}: ${msg}`);
-  };
-  if (jup.status === 'fulfilled') sessions.push(...jup.value.map(fromJupyter));
-  else fail('JupyterLab sessions', jup);
-  if (apps.status === 'fulfilled') {
-    for (const a of apps.value) {
-      const s = fromApp(a);
-      if (s) sessions.push(s);
+  let reconnecting = false;
+  const families = {} as Record<Family, FamilyState>;
+  // No server lacks all three: every one 404ing is a server not up yet.
+  const noneThere = results.every((r) => r.status === 'rejected' && isNotFound(r.reason));
+  FAMILIES.forEach(({ family, what }, i) => {
+    const r = results[i];
+    const before = prev?.families[family] ?? NOTHING_YET;
+    if (r.status === 'fulfilled') {
+      families[family] = {
+        sessions: r.value.filter((s) => s.phase !== 'ended'),
+        answered: true,
+        absence: PRESENT,
+      };
+      return;
     }
-  } else fail('VS Code and desktop sessions', apps);
-  if (terms.status === 'fulfilled') sessions.push(...terms.value.map(fromTerminal));
-  else fail('terminals', terms);
-  return {
-    sessions: sessions.filter((s) => s.phase !== 'ended').sort(compareSessions),
-    errors,
-  };
+    const e: unknown = r.reason;
+    const failingSince = before.failingSince ?? now;
+    if (isNotFound(e)) {
+      // 404 is a server without that family at all: nothing to report.
+      if (!before.answered && !noneThere) {
+        families[family] = NOTHING_YET;
+        return;
+      }
+      const absence = miss(before.absence, now);
+      if (absentForGood(absence, now)) {
+        families[family] = NOTHING_YET;
+        return;
+      }
+      families[family] = { ...before, absence, failingSince };
+      reconnecting = true;
+      return;
+    }
+    families[family] = { ...before, failingSince };
+    if (isTransient(e)) {
+      reconnecting = true;
+      // Quiet at first; past a minute, the server's own words too.
+      if (now - failingSince < STILL_FAILING_MS) return;
+    }
+    errors.push(`Could not list ${what}: ${messageOf(e)}`);
+  });
+  const sessions = FAMILIES.flatMap(({ family }) => families[family].sessions).sort(compareSessions);
+  const known = !reconnecting || FAMILIES.some(({ family }) => families[family].answered);
+  return { sessions, errors, reconnecting, known, families };
 }
 
 /**
@@ -306,8 +455,9 @@ export async function stopSession(s: Session): Promise<void> {
  * One session, for the progress view, asked as precisely as each family
  * allows -- including whether the server inside is answering yet.
  *
- * `undefined` means the server no longer knows the session: it ended,
- * or never started.
+ * `undefined` is one answer of "no such session" (a 404, or a terminal
+ * missing from the list). That alone does not mean it ended: a server
+ * in the middle of a restart says the same. lib/watch.ts decides.
  */
 export async function fetchSession(kind: Kind, id: string): Promise<Session | undefined> {
   switch (kind) {
@@ -319,7 +469,7 @@ export async function fetchSession(kind: Kind, id: string): Promise<Session | un
         if (e instanceof ApiError && e.status === 404) return undefined;
         throw e;
       }
-      const s = fromJupyter(inst);
+      const s = await settleHold(fromJupyter(inst));
       if (s.phase === 'running' && s.proxyPath) {
         s.phase = (await api.jupyter.ready(s.proxyPath)) ? 'ready' : 'starting';
       }
@@ -334,16 +484,18 @@ export async function fetchSession(kind: Kind, id: string): Promise<Session | un
         if (e instanceof ApiError && e.status === 404) return undefined;
         throw e;
       }
-      const s = fromApp(app);
+      const found = fromApp(app);
+      if (!found) return undefined;
+      const s = await settleHold(found);
       // This call probes, so "running" here means the server answers.
-      if (s && s.phase === 'running') s.phase = 'ready';
+      if (s.phase === 'running') s.phase = 'ready';
       return s;
     }
     case 'terminal': {
       // No route reads one terminal; the list is the caller's own and short.
       const t = (await api.terminals.list()).find((x) => x.job_id === id);
       if (!t) return undefined;
-      const s = fromTerminal(t);
+      const s = await settleHold(fromTerminal(t));
       // A running terminal is attachable at once: there is no server in
       // it to wait for. It also ends about two minutes after nobody is
       // attached, which is why the progress view opens it straight away.

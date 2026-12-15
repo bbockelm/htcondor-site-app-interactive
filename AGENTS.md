@@ -31,7 +31,9 @@ The app talks to the HTCondor HTTP API at `/api/v1/*` on its own origin. Every c
 
 **The app list does not probe; the single GET does.** `GET /apps` reports `running` as soon as the job runs. Only `GET /apps/{id}` connects into the job to see whether the server is listening, and only that can answer `starting`. The list shows "Running"; the progress view, which uses the single GET, is the one that says "Ready".
 
-**JupyterLab's `connected` is not "ready".** It says the helper in the job dialed back. JupyterLab itself is ready when `<proxy_path>api/status` answers 200 (or a 4xx other than 401), which is what the console checks too. A 404 from `GET /jupyter/instances/{id}` means the server reaped the session because its job is gone.
+**JupyterLab's `connected` is not "ready".** It says the helper in the job dialed back. JupyterLab itself is ready when `<proxy_path>api/status` answers 200 (or a 4xx other than 401), which is what the console checks too. A 404 from `GET /jupyter/instances/{id}` usually means the server reaped the session because its job is gone, but see the next point.
+
+**One failed read never ends a session.** A rolling restart of the API server makes requests fail for a while: network errors, 502/503, and 404s from the ingress or from a server still starting. A session is ended only when the server reports it so (an `ended` or `removed` app state, a job status of removed or completed), or when "not found" goes on: at least 3 in a row, spanning at least 20 s, with no answer in between (`lib/reconnect.ts`, `lib/watch.ts`). Everything else is retried with backoff capped at 10 s, under a "Reconnecting to the server…" note; the server's own words appear only if it has not answered for a minute, or for a refusal (a 4xx other than 404/408/429). The list keeps the sessions a family last reported while that family is not answering. An app state this app does not know is not an end.
 
 **A terminal is removed when its console page lets go of it.** Closing the browser terminal's websocket removes the job at once, and a terminal nobody ever attaches to ends itself after about two minutes. The progress view says so when a terminal is ready, and an e2e test that wants a terminal to outlive a visit must not visit it.
 
@@ -43,7 +45,7 @@ The app talks to the HTCondor HTTP API at `/api/v1/*` on its own origin. Every c
 
 ## Profiles
 
-Two sources, never merged. `GET /interactive/profiles` (newer servers) is the whole list when it answers 200, even with an empty list; a 404, or the console's HTML page with a 200 (what today's servers answer an unknown `/api/v1/` path with), is a server without the feature, and only then is the bundle's `web/public/profiles.json` used. Any other failure is shown, not fallen back from (`lib/profileSource.ts`). Custom is the bundle's `allow_custom` either way.
+Two sources, never merged. `GET /interactive/profiles` (newer servers) is the whole list when it answers 200, even with an empty list; a 404, or the console's HTML page with a 200 (what today's servers answer an unknown `/api/v1/` path with), is a server without the feature, and only then is the bundle's `web/public/profiles.json` used. Any other failure is shown, not fallen back from (`lib/profileSource.ts`); one a restarting server gives (5xx, no answer) is also asked again until it answers. Custom is the bundle's `allow_custom` either way.
 
 A server profile launches as `{"profile": "<id>"}` (plus `type` on `/apps`, which is how that route tells a desktop from VS Code). It must not carry image, resources, GPUs or submit lines: the server fills them in and answers 400 if they are sent. Its fields are optional, so the form shows only what it sets.
 
@@ -60,11 +62,12 @@ The bundle file is the site's to edit; README.md documents its fields. `web/src/
 ## The interface
 
 - **Number fields keep what was typed.** The console's number inputs clamp on every keystroke, so clearing a field to type "12" gives "1" and then something else. Here they are `type="text"` with `inputMode`, the text is parsed when the form is sent, and a bad value is explained under its field. `StartForm.test.tsx` fails if a field starts rewriting its value.
-- **Poll gently, and not at all when hidden.** `lib/poll.ts`: one tick at a time, none while `document.visibilityState` is hidden, one at once when the tab comes back. The list polls every 10 s, the progress view every 3 s.
+- **Poll gently, and not at all when hidden.** `lib/poll.ts`: one tick at a time, none while `document.visibilityState` is hidden, one at once when the tab comes back. The list polls every 10 s, the progress view every 3 s, backing off to 10 s while the server is not answering.
 - **Order is newest first and total.** None of the list routes promises an order and the list is polled; ties are broken by key so rows do not swap under the cursor.
 - **Routing is a query parameter** (`?session=<kind>:<id>`), built from `app.base`, so a reload of the progress view asks for the same `index.html`.
 - **Step times come from the job.** `GET /jobs/{id}` is read once per step for `QDate` and `JobCurrentStartDate` (and, for a terminal, `JobCurrentStartExecutingDate`, which is when it is ready); that is what keeps the clocks right across a reload. When JupyterLab, VS Code or a desktop began answering is known only to the browser that saw it, and is kept in its storage. A step whose start or end nobody knows is left out (`lib/stages.ts`).
-- **A wait is normal.** Say "Waiting for a slot" and for how long. A hold says why in the server's words. Never show a raw `HoldReasonCode`; code 16 (spooling input) is part of every submit, not a hold.
+- **A wait is normal.** Say "Waiting for a slot" and for how long. A hold says why in the server's words. Never show a raw `HoldReasonCode`.
+- **Code 16 is submitting, not a hold.** An API submit spools its input files, and the job sits held (JobStatus 5, HoldReasonCode 16) until they arrive. That is phase `submitted` with `spooling` set, shown as "Sending the session's files…", and its time counts toward the wait. The jupyter and terminal summaries carry `hold_reason_code`; the app routes never do (and older servers may leave it out), so `settleHold` reads `HoldReasonCode` from `GET /jobs/{id}` for a hold whose code it does not know. Newer servers report this as waiting themselves; the check stays for older ones.
 
 ## Platform constraints
 
@@ -100,6 +103,8 @@ web/src/lib/kinds.ts         the kinds and what each create route takes (no impo
 web/src/lib/profiles.ts      the profile checker, and the custom form's parsing
 web/src/lib/settings.ts      the site's settings, and the Start form's menu
 web/src/lib/poll.ts          visibility-aware polling
+web/src/lib/reconnect.ts     riding out a server restart: the gone rule, what is transient, backoff
+web/src/lib/watch.ts         one session watched across restarts, for the progress view
 web/src/components/          StartForm, SessionList, Progress, StopButton
 web/src/app.tsx              the shell: identity, the two views
 e2e/                         playwright against a real server

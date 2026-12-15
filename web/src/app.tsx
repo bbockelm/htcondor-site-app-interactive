@@ -2,12 +2,13 @@
 // which of the two views to show -- the list with the Start form, or
 // one session on its way up.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './lib/api';
 import { app, siteProvidesNavigation, type Identity } from './lib/htcondor';
 import { rememberLabel, rememberName } from './lib/labels';
 import { usePolling } from './lib/poll';
 import { loadProfileState, type ProfileState } from './lib/profileSource';
+import { STILL_FAILING_MS, isTransient, keepTrying } from './lib/reconnect';
 import { parseRoute, routeUrl, type Route } from './lib/route';
 import { parseSettings, resolveEntries } from './lib/settings';
 import {
@@ -18,6 +19,7 @@ import {
   stopSession,
   type LaunchSpec,
   type Session,
+  type SessionList as Listed,
 } from './lib/sessions';
 import { Progress } from './components/Progress';
 import { SessionList } from './components/SessionList';
@@ -44,14 +46,32 @@ export function App() {
   const [nameNotSaved, setNameNotSaved] = useState(false);
 
   useEffect(() => {
-    api
-      .me()
-      .then(setMe)
-      .catch(() => setMe({ authenticated: false }));
-    loadProfileState().then(setProfiles);
+    // Both are read when the page loads -- which may be while the server
+    // is restarting. A failure of that kind is asked again: for who is
+    // looking, quietly, with "Loading" meanwhile; for the profiles, with
+    // the failure shown until an answer replaces it.
+    const started = Date.now();
+    const stopMe = keepTrying(async () => {
+      try {
+        setMe(await api.me());
+      } catch (e) {
+        if (isTransient(e) && Date.now() - started < STILL_FAILING_MS) return 'again';
+        setMe({ authenticated: false });
+      }
+      return 'done';
+    }, 2_000);
+    const stopProfiles = keepTrying(async () => {
+      const p = await loadProfileState();
+      setProfiles(p);
+      return p.retry ? 'again' : 'done';
+    }, 2_000);
     const onPop = () => setRoute(parseRoute(window.location.search));
     window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
+    return () => {
+      stopMe();
+      stopProfiles();
+      window.removeEventListener('popstate', onPop);
+    };
   }, []);
 
   const go = useCallback((r: Route, initial?: Session, notSaved = false) => {
@@ -126,6 +146,10 @@ function Home({
 }) {
   const [sessions, setSessions] = useState<Session[] | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
+  const [reconnecting, setReconnecting] = useState(false);
+  // The last answer, so a family that fails to answer once keeps what
+  // it last showed instead of its sessions vanishing (listSessions).
+  const last = useRef<Listed | undefined>(undefined);
   // Sessions this page has just stopped, and when. The schedd takes a
   // moment to let go of a removed job, so without this the row stays
   // put and reads as a Stop that did nothing. Hidden for a minute only:
@@ -135,9 +159,13 @@ function Home({
 
   const refresh = useCallback(async () => {
     try {
-      const r = await listSessions();
-      setSessions(r.sessions);
+      const r = await listSessions(last.current);
+      last.current = r;
+      // Until something has answered, "Loading" and "Reconnecting"
+      // rather than a list that reads as "you have none".
+      if (r.known) setSessions(r.sessions);
       setErrors(r.errors);
+      setReconnecting(r.reconnecting);
     } catch (e) {
       setErrors([e instanceof Error ? e.message : String(e)]);
     }
@@ -165,6 +193,11 @@ function Home({
     <>
       <section aria-labelledby="sessions-h">
         <h2 id="sessions-h">Your sessions</h2>
+        {reconnecting && (
+          <p className="notice" role="status" data-testid="reconnecting">
+            Reconnecting to the server…
+          </p>
+        )}
         {errors.map((e) => (
           <p key={e} className="notice error" role="alert">
             {e}
@@ -193,7 +226,7 @@ function Home({
         <h2 id="start-h">Start a session</h2>
         {profiles?.serverError && (
           <p className="notice error" role="alert" data-testid="profiles-error">
-            {profiles.serverError}. Reload the page to try again.
+            {profiles.serverError}. {profiles.retry ? 'Trying again.' : 'Reload the page to try again.'}
           </p>
         )}
         {me && profiles ? (

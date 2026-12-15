@@ -281,6 +281,62 @@ test('a named session shows its name, even where the server cannot store it', as
   await expect(row).toContainText('JupyterLab');
 });
 
+// A rolling restart of the API server: for a few seconds the session's
+// own route answers 502s and 404s. Neither the progress view nor the
+// list may take that for the session ending.
+test('a restart of the server does not end a session', async ({ page }) => {
+  const kinds = (await offered(page)) ?? ['jupyter', 'vscode', 'terminal'];
+  const kind = ['vscode', 'jupyter'].find((k) => kinds.includes(k));
+  test.skip(!kind, 'neither VS Code nor JupyterLab is offered here');
+  test.setTimeout(180_000);
+
+  await page.goto(APP_URL);
+  await page.getByTestId('kind').selectOption(kind!);
+  await page.getByTestId('profile-custom').check();
+  await page.getByTestId('custom-cpus').fill('1');
+  await page.getByTestId('custom-memory').fill('1');
+  await page.getByTestId('custom-disk').fill('1');
+  await page.getByTestId('start').click();
+  const current = page.getByTestId('steps').locator('[aria-current="step"]');
+  await expect(current).toContainText('Waiting for a slot', { timeout: 60_000 });
+
+  // The session's own route goes away, the way it does mid-restart.
+  const one = kind === 'vscode' ? '**/api/v1/apps/*' : '**/api/v1/jupyter/instances/*';
+  let n = 0;
+  await page.route(one, (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    n += 1;
+    return route.fulfill({ status: n % 2 ? 502 : 404, json: { error: 'unavailable' } });
+  });
+  await expect(page.getByTestId('reconnecting')).toHaveText('Reconnecting to the server…', {
+    timeout: 15_000,
+  });
+  await page.waitForTimeout(8_000);
+  await expect(page.getByTestId('ended')).toHaveCount(0);
+  await expect(current).toContainText('Waiting for a slot');
+
+  // Back: the note goes, and the session is where it was.
+  await page.unroute(one);
+  await expect(page.getByTestId('reconnecting')).toHaveCount(0, { timeout: 15_000 });
+  await expect(current).toContainText('Waiting for a slot');
+
+  // The list keeps a family that does not answer for a moment.
+  await page.getByRole('link', { name: '← All sessions' }).click();
+  const row = page.locator(`[data-testid="session-row"][data-kind="${kind}"]`);
+  await expect(row).toHaveCount(1);
+  const list = kind === 'vscode' ? '**/api/v1/apps' : '**/api/v1/jupyter/instances';
+  await page.route(list, (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({ status: 503, json: { error: 'unavailable' } })
+      : route.continue(),
+  );
+  await expect(page.getByTestId('reconnecting')).toBeVisible({ timeout: 15_000 });
+  await expect(row).toHaveCount(1);
+  await page.unroute(list);
+  await expect(page.getByTestId('reconnecting')).toHaveCount(0, { timeout: 15_000 });
+  await expect(row).toHaveCount(1);
+});
+
 test('a refusal from the server is shown in its own words', async ({ page }) => {
   await page.route('**/api/v1/interactive/terminal', (route) =>
     route.request().method() === 'POST'

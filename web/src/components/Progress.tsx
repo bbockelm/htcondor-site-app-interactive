@@ -5,7 +5,6 @@ import { sessionKindLabel, sessionName, sessionTitle } from '../lib/describe';
 import { usePolling } from '../lib/poll';
 import { routeUrl } from '../lib/route';
 import {
-  fetchSession,
   openPath,
   sessionKey,
   stopSession,
@@ -24,6 +23,7 @@ import {
   type JobTimes,
   type Seen,
 } from '../lib/stages';
+import { nextPollMs, pollSession, startWatch, type Watch } from '../lib/watch';
 import { JobLink } from './JobLink';
 import { StopButton } from './StopButton';
 import { WhyWaiting } from './WhyWaiting';
@@ -35,10 +35,8 @@ const STEPS: { label: string; phases: Phase[] }[] = [
   { label: 'Ready', phases: ['ready'] },
 ];
 
-// How long a just-created session may be missing from the server's
-// answer before it counts as gone. The terminal list is a schedd query,
-// and the first one after a submit can miss the new job.
-const GRACE_MS = 20_000;
+// The usual wait between reads; longer while the server is not answering.
+const POLL_MS = 3_000;
 
 /**
  * One session on its way up: submitted, waiting for a slot, starting,
@@ -65,12 +63,15 @@ export function Progress({
   /** Back to the list. */
   onDone: () => void;
 }) {
-  const [session, setSession] = useState<Session | undefined>(initial);
-  const [gone, setGone] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // A session is over only when the server says so, or when it goes on
+  // not knowing it (lib/watch.ts): a restarting server answers 404s
+  // and 502s for a while, and none of that ends anything.
+  const watch = useRef<Watch>(startWatch(initial));
+  const [w, setW] = useState<Watch>(watch.current);
+  const session = w.session;
+  const gone = w.ended;
   const [now, setNow] = useState(() => Date.now());
   const firstAsked = useRef(Date.now());
-  const seen = useRef(Boolean(initial));
   // When this browser saw it reach each step, kept across reloads; and
   // the phase it was last seen in, to tell a step happening from a
   // step that had already happened when the page opened.
@@ -81,28 +82,20 @@ export function Progress({
 
   usePolling(
     async () => {
-      try {
-        const s = await fetchSession(kind, id);
-        setError(null);
-        if (s) {
-          seen.current = true;
-          const observed = observe(lastPhase.current, s.phase, Date.now(), seenAt.current);
-          if (observed !== seenAt.current) {
-            seenAt.current = observed;
-            rememberSeen(key, observed);
-          }
-          lastPhase.current = s.phase;
-          // A launch knows when it was sent; a list read may not carry it yet.
-          setSession((prev) => ({ ...s, submittedAt: s.submittedAt ?? prev?.submittedAt }));
-          setGone(s.phase === 'ended');
-        } else if (seen.current || Date.now() - firstAsked.current > GRACE_MS) {
-          setGone(true);
+      const next = await pollSession(watch.current, kind, id);
+      watch.current = next;
+      const s = next.failures === 0 ? next.session : undefined;
+      if (s) {
+        const observed = observe(lastPhase.current, s.phase, Date.now(), seenAt.current);
+        if (observed !== seenAt.current) {
+          seenAt.current = observed;
+          rememberSeen(key, observed);
         }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        lastPhase.current = s.phase;
       }
+      setW(next);
     },
-    3_000,
+    () => nextPollMs(watch.current, POLL_MS),
     !gone && session?.phase !== 'ready',
   );
 
@@ -231,12 +224,17 @@ export function Progress({
       )}
 
       <p className="phase-note" role="status" aria-live="polite" data-testid="progress-phase">
-        {phaseNote(phase, kind)}
+        {phaseNote(phase, kind, session?.spooling)}
       </p>
       {phase === 'waiting' && session?.jobId && <WhyWaiting jobId={session.jobId} />}
-      {error && (
+      {!gone && w.reconnecting && (
+        <p className="notice" role="status" data-testid="reconnecting">
+          Reconnecting to the server…
+        </p>
+      )}
+      {!gone && w.error && (
         <p className="notice error" data-testid="error">
-          Could not check on it: {error}. Trying again.
+          Could not check on it: {w.error}. Trying again.
         </p>
       )}
 
@@ -267,10 +265,10 @@ export function Progress({
   );
 }
 
-function phaseNote(phase: Phase, kind: Kind): string {
+function phaseNote(phase: Phase, kind: Kind, spooling?: boolean): string {
   switch (phase) {
     case 'submitted':
-      return 'Submitted. Sending it to the queue.';
+      return spooling ? 'Submitted. Sending the session’s files…' : 'Submitted. Sending it to the queue.';
     case 'waiting':
       return 'Waiting for a slot to match the requested session. This is normal, and can take a while when the pool is busy.';
     case 'starting':

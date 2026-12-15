@@ -6,6 +6,7 @@ function fakeDeps() {
   let hidden = false;
   let listener: (() => void) | null = null;
   const timers = new Map<number, () => void>();
+  const waits: number[] = [];
   let next = 1;
   const deps: PollerDeps = {
     hidden: () => hidden,
@@ -15,9 +16,10 @@ function fakeDeps() {
         listener = null;
       };
     },
-    setTimeout: (fn) => {
+    setTimeout: (fn, ms) => {
       const id = next++;
       timers.set(id, fn);
+      waits.push(ms);
       return id;
     },
     clearTimeout: (h) => {
@@ -27,6 +29,8 @@ function fakeDeps() {
   return {
     deps,
     pending: () => timers.size,
+    /** The wait asked for each timer set, in order. */
+    waits,
     /** Fire every pending timer, then let the ticks' promises settle. */
     async fire() {
       const fns = [...timers.values()];
@@ -55,6 +59,23 @@ describe('polling', () => {
     await f.fire();
     await f.fire();
     expect(n).toBe(3);
+    stop();
+  });
+
+  it('asks a function for the wait after each tick, to back off by', async () => {
+    const f = fakeDeps();
+    let failures = 0;
+    const stop = startPolling(
+      () => {
+        failures += 1;
+      },
+      () => Math.min(10_000, 3_000 * 2 ** failures),
+      f.deps,
+    );
+    await flush();
+    await f.fire();
+    await f.fire();
+    expect(f.waits).toEqual([6_000, 10_000, 10_000]);
     stop();
   });
 

@@ -35,7 +35,8 @@ export function sessionTitle(s: Session): string {
 export function phaseText(s: Session, now: number): string {
   switch (s.phase) {
     case 'submitted':
-      return 'Submitted';
+      // Held while its files arrive, which is part of submitting.
+      return s.spooling ? 'Sending the session’s files…' : 'Submitted';
     case 'waiting':
       return s.submittedAt
         ? `Waiting for a slot · ${formatDuration(now - s.submittedAt)}`

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { fromTerminal } from './sessions';
 import { jobTimes, observe, rememberSeen, seenFor, stageClocks, stageTimes } from './stages';
 
 const T0 = Date.parse('2026-12-14T10:00:00Z');
@@ -29,6 +30,28 @@ describe('the clock for each step', () => {
     });
     expect(stageClocks('starting', { submittedAt: s(0) }, s(999))).toEqual({});
     expect(stageClocks('waiting', {}, s(999))).toEqual({});
+  });
+
+  it('counts the time a session spends sending its files as part of the wait, not as a hold', () => {
+    const spooling = fromTerminal({
+      instance_id: 't1',
+      job_id: '43.0',
+      cluster_id: 43,
+      proc_id: 0,
+      batch_name: 'b',
+      kind: 'terminal',
+      job_status: 5,
+      hold_reason_code: 16,
+    });
+    expect(spooling.phase).toBe('submitted');
+    expect(stageClocks(spooling.phase, { submittedAt: s(0) }, s(40))).toEqual({
+      waiting: { ms: 40_000, done: false },
+    });
+    // And once it has a slot, the wait is counted from submission, files and all.
+    expect(stageClocks('starting', { submittedAt: s(0), slotAt: s(90) }, s(95)).waiting).toEqual({
+      ms: 90_000,
+      done: true,
+    });
   });
 
   it('shows nothing for a session that is held or over', () => {

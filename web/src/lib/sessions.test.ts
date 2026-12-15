@@ -22,6 +22,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const T = Date.parse('2026-12-14T12:00:00Z');
+
 function jupyter(over: Partial<JupyterInstance> = {}): JupyterInstance {
   return {
     instance_id: 'j1',
@@ -118,6 +120,9 @@ describe('turning each family into one shape', () => {
     expect(fromApp(app({ state: 'running' }))?.phase).toBe('running');
     expect(fromApp(app({ state: 'starting' }))?.phase).toBe('starting');
     expect(fromApp(app({ state: 'ended' }))?.phase).toBe('ended');
+    expect(fromApp(app({ state: 'removed' }))?.phase).toBe('ended');
+    // Only the server saying so ends a session; a state this app does not know does not.
+    expect(fromApp(app({ state: 'sending-files' }))?.phase).toBe('submitted');
     const held = fromApp(app({ state: 'held', detail: 'Over memory' }))!;
     expect(held.phase).toBe('held');
     expect(held.detail).toBe('Over memory');
@@ -172,13 +177,29 @@ describe('listing every session', () => {
 
   it('shows what it could read when one family fails, and says which', async () => {
     mockFetch({
-      'GET /api/v1/jupyter/instances': () => json({ error: 'registry unavailable' }, 500),
+      'GET /api/v1/jupyter/instances': () => json({ error: 'not allowed' }, 403),
       'GET /api/v1/apps': () => json({ apps: [app()] }),
       'GET /api/v1/interactive/terminal': () => json({ terminals: [] }),
     });
     const r = await listSessions();
     expect(r.sessions).toHaveLength(1);
-    expect(r.errors).toEqual(['Could not list JupyterLab sessions: registry unavailable']);
+    expect(r.errors).toEqual(['Could not list JupyterLab sessions: not allowed']);
+    expect(r.reconnecting).toBe(false);
+  });
+
+  it('reconnects quietly through a 5xx, and says what the server said only after a minute', async () => {
+    mockFetch({
+      'GET /api/v1/jupyter/instances': () => json({ error: 'registry unavailable' }, 500),
+      'GET /api/v1/apps': () => json({ apps: [app()] }),
+      'GET /api/v1/interactive/terminal': () => json({ terminals: [] }),
+    });
+    const first = await listSessions(undefined, T);
+    expect(first.reconnecting).toBe(true);
+    expect(first.errors).toEqual([]);
+    expect(first.sessions).toHaveLength(1);
+    const later = await listSessions(first, T + 61_000);
+    expect(later.reconnecting).toBe(true);
+    expect(later.errors).toEqual(['Could not list JupyterLab sessions: registry unavailable']);
   });
 
   it('says nothing about a family the server does not have at all', async () => {
@@ -188,6 +209,157 @@ describe('listing every session', () => {
       'GET /api/v1/interactive/terminal': () => json({ terminals: [] }),
     });
     expect((await listSessions()).errors).toEqual([]);
+  });
+});
+
+describe('the list through a restart of the server', () => {
+  const families = (over: Partial<Record<'jup' | 'apps' | 'terms', () => Response | Promise<Response>>> = {}) => ({
+    'GET /api/v1/jupyter/instances':
+      over.jup ?? (() => json({ instances: [jupyter({ job_status: 1 })] })),
+    'GET /api/v1/apps': over.apps ?? (() => json({ apps: [app()] })),
+    'GET /api/v1/interactive/terminal': over.terms ?? (() => json({ terminals: [terminal()] })),
+  });
+  const keys = (r: { sessions: Session[] }) => r.sessions.map((s) => `${s.kind}:${s.id}`).sort();
+  const ALL = ['jupyter:j1', 'terminal:43.0', 'vscode:a1'];
+
+  it('keeps the sessions of a family that does not answer, rather than dropping them', async () => {
+    mockFetch(families());
+    const before = await listSessions(undefined, T);
+    expect(keys(before)).toEqual(ALL);
+
+    mockFetch(families({ apps: () => json({ error: 'Bad Gateway' }, 502) }));
+    const r = await listSessions(before, T + 10_000);
+    expect(keys(r)).toEqual(ALL);
+    expect(r.reconnecting).toBe(true);
+    expect(r.errors).toEqual([]);
+
+    // No answer at all: the network.
+    mockFetch(families({ terms: () => Promise.reject(new TypeError('Failed to fetch')) }));
+    const r2 = await listSessions(r, T + 20_000);
+    expect(keys(r2)).toEqual(ALL);
+    expect(r2.reconnecting).toBe(true);
+  });
+
+  it('believes a 404 from a family that answered before only once the 404s go on', async () => {
+    mockFetch(families());
+    let r = await listSessions(undefined, T);
+    mockFetch(families({ apps: () => json({ error: 'not found' }, 404) }));
+    r = await listSessions(r, T + 10_000);
+    expect(keys(r)).toEqual(ALL);
+    r = await listSessions(r, T + 20_000);
+    expect(keys(r)).toEqual(ALL);
+    r = await listSessions(r, T + 30_000);
+    expect(keys(r)).toEqual(['jupyter:j1', 'terminal:43.0']);
+    expect(r.reconnecting).toBe(false);
+  });
+
+  it('starts counting the 404s again after an answer', async () => {
+    mockFetch(families());
+    let r = await listSessions(undefined, T);
+    const notFound = families({ apps: () => json({ error: 'not found' }, 404) });
+    mockFetch(notFound);
+    r = await listSessions(r, T + 10_000);
+    r = await listSessions(r, T + 20_000);
+    mockFetch(families());
+    r = await listSessions(r, T + 30_000);
+    mockFetch(notFound);
+    r = await listSessions(r, T + 40_000);
+    expect(keys(r)).toEqual(ALL);
+  });
+
+  it('does not read a server answering 404 for everything as one with no sessions', async () => {
+    const nf = () => json({ error: 'not found' }, 404);
+    mockFetch(families({ jup: nf, apps: nf, terms: nf }));
+    const r = await listSessions(undefined, T);
+    expect(r.reconnecting).toBe(true);
+    expect(r.known).toBe(false);
+  });
+});
+
+describe('a hold for sending input files', () => {
+  it('is part of submitting, without the hold message', () => {
+    const t = fromTerminal(
+      terminal({ job_status: 5, hold_reason_code: 16, hold_reason: 'Spooling input data files' }),
+    );
+    expect(t.phase).toBe('submitted');
+    expect(t.spooling).toBe(true);
+    expect(t.detail).toBeUndefined();
+    const j = fromJupyter(jupyter({ job_status: 5, hold_reason_code: 16, hold_reason: 'Spooling input data files' }));
+    expect(j.phase).toBe('submitted');
+    expect(j.spooling).toBe(true);
+    expect(j.detail).toBeUndefined();
+  });
+
+  it("a real hold is still a hold, in the server's words", () => {
+    const t = fromTerminal(terminal({ job_status: 5, hold_reason_code: 13, hold_reason: 'Image pull failed' }));
+    expect(t.phase).toBe('held');
+    expect(t.spooling).toBeUndefined();
+    expect(t.detail).toBe('Image pull failed');
+  });
+
+  it("an app's hold is asked of its job, which the app routes do not report", async () => {
+    let code = 16;
+    const calls = mockFetch({
+      'GET /api/v1/apps/a1': () => json(app({ state: 'held', detail: 'Spooling input data files' })),
+      'GET /api/v1/jobs/42.0': () => json({ ClusterId: 42, JobStatus: 5, HoldReasonCode: code }),
+    });
+    const s = await fetchSession('vscode', 'a1');
+    expect(s?.phase).toBe('submitted');
+    expect(s?.spooling).toBe(true);
+    expect(s?.detail).toBeUndefined();
+    expect(calls.map((c) => c.url)).toContain('/api/v1/jobs/42.0');
+
+    code = 34;
+    const held = await fetchSession('vscode', 'a1');
+    expect(held?.phase).toBe('held');
+    expect(held?.detail).toBe('Spooling input data files');
+  });
+
+  it("asks the job too where an older server leaves the code out, and reads it in any case", async () => {
+    mockFetch({
+      'GET /api/v1/jupyter/instances/j1': () => json(jupyter({ job_status: 5, hold_reason: 'x' })),
+      'GET /api/v1/jobs/41.0': () => json({ holdreasoncode: '16' }),
+    });
+    expect((await fetchSession('jupyter', 'j1'))?.phase).toBe('submitted');
+  });
+
+  it('does not ask the job when the summary already says why', async () => {
+    const calls = mockFetch({
+      'GET /api/v1/interactive/terminal': () =>
+        json({ terminals: [terminal({ job_status: 5, hold_reason_code: 13, hold_reason: 'no' })] }),
+    });
+    expect((await fetchSession('terminal', '43.0'))?.phase).toBe('held');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('reads as submitting in the list too', async () => {
+    mockFetch({
+      'GET /api/v1/jupyter/instances': () => json({ instances: [] }),
+      'GET /api/v1/apps': () =>
+        json({
+          apps: [
+            app({ id: 'spool', job_id: '50.0', state: 'held', detail: 'Spooling input data files' }),
+            app({ id: 'real', job_id: '51.0', state: 'held', detail: 'Over memory' }),
+          ],
+        }),
+      'GET /api/v1/interactive/terminal': () => json({ terminals: [] }),
+      'GET /api/v1/jobs/50.0': () => json({ HoldReasonCode: 16 }),
+      'GET /api/v1/jobs/51.0': () => json({ HoldReasonCode: 34 }),
+    });
+    const r = await listSessions();
+    const byId = Object.fromEntries(r.sessions.map((s) => [s.id, s]));
+    expect(byId.spool.phase).toBe('submitted');
+    expect(byId.spool.spooling).toBe(true);
+    expect(byId.real.phase).toBe('held');
+    expect(byId.real.detail).toBe('Over memory');
+  });
+
+  it('a failure to ask the job is retried, not shown as a hold', async () => {
+    mockFetch({
+      'GET /api/v1/apps/a1': () => json(app({ state: 'held' })),
+      'GET /api/v1/jobs/42.0': () => json({ error: 'Bad Gateway' }, 502),
+    });
+    await expect(fetchSession('vscode', 'a1')).rejects.toThrow('Bad Gateway');
   });
 });
 
@@ -274,7 +446,7 @@ describe('watching one session start', () => {
     expect((await fetchSession('vscode', 'a1'))?.phase).toBe('starting');
   });
 
-  it('a running terminal is ready, and a missing one is gone', async () => {
+  it('a running terminal is ready, and a missing one is not found', async () => {
     mockFetch({
       'GET /api/v1/interactive/terminal': () =>
         json({ terminals: [terminal({ job_status: 2, job_current_start_executing_date: 3 })] }),
