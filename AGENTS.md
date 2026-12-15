@@ -39,7 +39,11 @@ The app talks to the HTCondor HTTP API at `/api/v1/*` on its own origin. Every c
 
 ## Profiles
 
-`web/public/profiles.json` is the site's to edit; README.md documents its fields. `web/src/lib/profiles.ts` is the one checker: `vite.config.ts` runs it at build start, so `make bundle` refuses a broken file, and the app runs it again when it loads and leaves out what fails. Keep the two the same function. The checker is strict on purpose: an unknown key is an error, because a misspelt `memory` would otherwise start every session with the server's default.
+Two sources, never merged. `GET /interactive/profiles` (newer servers) is the whole list when it answers 200, even with an empty list; a 404, or the console's HTML page with a 200 (what today's servers answer an unknown `/api/v1/` path with), is a server without the feature, and only then is the bundle's `web/public/profiles.json` used. Any other failure is shown, not fallen back from (`lib/profileSource.ts`). Custom is the bundle's `allow_custom` either way.
+
+A server profile launches as `{"profile": "<id>"}` (plus `type` on `/apps`, which is how that route tells a desktop from VS Code). It must not carry image, resources, GPUs or submit lines: the server fills them in and answers 400 if they are sent. Its fields are optional, so the form shows only what it sets.
+
+The bundle file is the site's to edit; README.md documents its fields. `web/src/lib/profiles.ts` is the one checker: `vite.config.ts` runs it at build start, so `make bundle` refuses a broken file, and the app runs it again when it loads and leaves out what fails. Keep the two the same function. The checker is strict on purpose: an unknown key is an error, because a misspelt `memory` would otherwise start every session with the server's default. `profiles.ts` must not import anything that touches `window`; the build loads it in Node.
 
 ## The interface
 

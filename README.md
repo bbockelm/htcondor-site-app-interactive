@@ -19,7 +19,22 @@ make e2e      # the real API server in Docker, driven through a browser
 
 ## Profiles
 
-What the Start form offers is in **`web/public/profiles.json`**. Edit it for your site, then `make bundle`. The build checks the file and refuses to produce a bundle from one with mistakes in it, naming each one:
+The access point's own profiles take precedence. When `GET /api/v1/interactive/profiles` answers, its list is the whole list: the bundle's `profiles.json` is not used, and an empty list means no profiles. They are set in the access point's configuration:
+
+```
+HTTP_API_INTERACTIVE_PROFILES = qgis, jupyter_gpu
+HTTP_API_INTERACTIVE_PROFILE_QGIS_TYPE = desktop
+HTTP_API_INTERACTIVE_PROFILE_QGIS_LABEL = QGIS desktop
+HTTP_API_INTERACTIVE_PROFILE_QGIS_IMAGE = docker://hub.osg-htc.org/bbockelm_public/qgis-desktop-poc:20261214
+```
+
+Each profile also takes `_DESCRIPTION`, `_CPUS`, `_MEMORY` (MB), `_DISK` (MB), `_GPUS`, `_GROUPS` and `_EXTRA_SUBMIT`. See golang-htcondor's [`docs/operator/interactive.md`](https://github.com/htcondor/golang-htcondor/blob/main/docs/operator/interactive.md) for the details. The server lists only the profiles the caller may use, in its order. The Start form shows each profile's image and resources read-only and launches it by id; the server fills in the rest.
+
+If the access point predates server profiles, the bundle's `profiles.json` is used instead. Such a server answers the endpoint with a 404, or with its web console's HTML page. Any other failure is shown on the page; the app does not fall back. The **Custom** choice follows the bundle's `allow_custom` in every case.
+
+### The bundled fallback: `profiles.json`
+
+For servers without server profiles, what the Start form offers is in **`web/public/profiles.json`**. Edit it for your site, then `make bundle`. The build checks the file and refuses to produce a bundle from one with mistakes in it, naming each one:
 
 ```
 public/profiles.json has problems:
@@ -90,6 +105,7 @@ A bundle nobody has named groups for is not served at all. Publishing a GitHub r
 
 ## What it needs from the access point
 
+- Its profiles, from `GET /api/v1/interactive/profiles`, where it has them (see [Profiles](#profiles)).
 - The interactive apps it offers, from `GET /api/v1/auth/me` (`interactive`). A server too old to report this is taken to offer JupyterLab, VS Code and terminals, which is what such servers did.
 - Desktops need a server with the `desktop` app type and the console page `/interactive/desktop/<id>`. Against an older server they are simply not offered.
 - The same session limits, images and policy as the console: everything goes through the same API routes, so the operator's defaults and overrides apply.
@@ -103,10 +119,11 @@ A bundle nobody has named groups for is not served at all. Publishing a GitHub r
 | Path | What it is |
 |---|---|
 | `app.yaml` | Name and description. Not groups, not id. |
-| `web/public/profiles.json` | **The site's profiles.** |
+| `web/public/profiles.json` | **The bundled profiles**, for servers without their own. |
 | `web/src/lib/api.ts` | Typed API client for the interactive routes. |
 | `web/src/lib/sessions.ts` | One session model over the three families of routes. |
-| `web/src/lib/profiles.ts` | The profile checker. |
+| `web/src/lib/profiles.ts` | The profile checker, and the reader for the server's profiles. |
+| `web/src/lib/profileSource.ts` | Chooses the server's profiles or the bundle's. |
 | `web/src/components/` | The Start form, the session list, the progress view. |
 | `e2e/` | Playwright, against a real server. |
 | `AGENTS.md` | Read before changing code, by a person or an assistant. |
