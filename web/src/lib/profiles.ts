@@ -1,8 +1,8 @@
 // Site-defined profiles: the choices offered under each kind of session.
 //
 // They come from one of two places. A server with interactive profiles
-// answers GET /api/v1/interactive/profiles, and then its list is the
-// whole list (see profileSource.ts). Otherwise they come from
+// lists them at GET /api/v1/interactive/profiles, and then its list is
+// the whole list (see profileSource.ts). Otherwise they come from
 // web/public/profiles.json, which the site edits before `make bundle`.
 //
 // The rest of this header is about the bundled file. The build checks the file with validateProfiles below

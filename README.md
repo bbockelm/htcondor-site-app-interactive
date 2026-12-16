@@ -19,7 +19,7 @@ make e2e      # the real API server in Docker, driven through a browser
 
 ## Profiles
 
-The access point's own profiles take precedence. When `GET /api/v1/interactive/profiles` answers, its list is the whole list: the bundle's `profiles.json` is not used, and an empty list means no profiles. They are set in the access point's configuration:
+The bundle comes with profiles for JupyterLab (with and without a GPU), a QGIS desktop, VS Code and a terminal, in `profiles.json`. The access point's own profiles replace all of them: when `GET /api/v1/interactive/profiles` lists any, its list is the whole list. They are set in the access point's configuration:
 
 ```
 HTTP_API_INTERACTIVE_PROFILES = qgis, jupyter_gpu
@@ -30,11 +30,11 @@ HTTP_API_INTERACTIVE_PROFILE_QGIS_IMAGE = docker://hub.osg-htc.org/bbockelm_publ
 
 Each profile also takes `_DESCRIPTION`, `_CPUS`, `_MEMORY` (MB), `_DISK` (MB), `_GPUS`, `_GROUPS` and `_EXTRA_SUBMIT`. See golang-htcondor's [`docs/operator/interactive.md`](https://github.com/htcondor/golang-htcondor/blob/main/docs/operator/interactive.md) for the details. The server lists only the profiles the caller may use, in its order. The Start form shows each profile's image and resources read-only and launches it by id; the server fills in the rest.
 
-If the access point predates server profiles, the bundle's `profiles.json` is used instead. Such a server answers the endpoint with a 404, or with its web console's HTML page. Any other failure is shown on the page; the app does not fall back. The **Custom** choice follows the bundle's `allow_custom` in every case.
+The bundle's `profiles.json` is used when the access point lists no profiles for the user, or predates server profiles (it answers the endpoint with a 404, or with its web console's HTML page). Any other failure is shown on the page; the app does not fall back. The **Custom** choice follows the bundle's `allow_custom` in every case.
 
-### The bundled fallback: `profiles.json`
+### The bundled profiles: `profiles.json`
 
-For servers without server profiles, what the Start form offers is in **`web/public/profiles.json`**. Edit it for your site, then `make bundle`. The build checks the file and refuses to produce a bundle from one with mistakes in it, naming each one:
+When the access point lists no profiles, what the Start form offers is in **`web/public/profiles.json`**. Edit it for your site, then `make bundle`. The build checks the file and refuses to produce a bundle from one with mistakes in it, naming each one:
 
 ```
 public/profiles.json has problems:
@@ -162,7 +162,7 @@ A bundle nobody has named groups for is not served at all. Publishing a GitHub r
 | Path | What it is |
 |---|---|
 | `app.yaml` | Name, description and the settings it reads. Not groups, not id. |
-| `web/public/profiles.json` | **The bundled profiles**, for servers without their own. |
+| `web/public/profiles.json` | **The bundled profiles**, for servers that list none. |
 | `web/src/lib/api.ts` | Typed API client for the interactive routes. |
 | `web/src/lib/sessions.ts` | One session model over the three families of routes. |
 | `web/src/lib/profiles.ts` | The profile checker, and the reader for the server's profiles. |

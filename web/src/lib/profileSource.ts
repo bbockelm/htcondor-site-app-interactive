@@ -1,12 +1,12 @@
 // Where the Start form's profiles come from.
 //
 // A server with interactive profiles answers GET /interactive/profiles,
-// and its answer is the whole list: the operator's configuration, already
-// filtered to what this caller may use. An empty list means none, not
-// "use the bundle's". Only a server without the route -- a 404, or the
-// web console's HTML page, which is what servers from before the
-// feature answer with (api.profiles) -- falls back to the bundle's
-// profiles.json. Any other failure is shown:
+// and when it lists any, its answer is the whole list: the operator's
+// configuration, already filtered to what this caller may use. When it
+// lists none, which is every server nobody has configured profiles on,
+// the bundle's profiles.json is used, as it is for a server without the
+// route: a 404, or the web console's HTML page, which is what servers
+// from before the feature answer with (api.profiles). A failure is shown:
 // falling back on it would offer profiles the operator may have replaced,
 // and the user would never know.
 //
@@ -29,6 +29,16 @@ export interface ProfileState {
   retry?: boolean;
 }
 
+/**
+ * Whether the server listed any profile, counting ones this app cannot
+ * read: those are still the operator's, and the bundle's do not replace
+ * them.
+ */
+function listsProfiles(doc: unknown): boolean {
+  const list = (doc as { profiles?: unknown } | null)?.profiles;
+  return Array.isArray(list) && list.length > 0;
+}
+
 export async function loadProfileState(bundleUrl?: string): Promise<ProfileState> {
   const [server, bundle] = await Promise.all([
     api.profiles().then(
@@ -38,7 +48,7 @@ export async function loadProfileState(bundleUrl?: string): Promise<ProfileState
     loadProfiles(bundleUrl),
   ]);
   const allowCustom = bundle.config.allowCustom;
-  if (server.ok && server.doc !== null) {
+  if (server.ok && listsProfiles(server.doc)) {
     return {
       config: { source: 'server', profiles: parseServerProfiles(server.doc), allowCustom },
       errors: [],

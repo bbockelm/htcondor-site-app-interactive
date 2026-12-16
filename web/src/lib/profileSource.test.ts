@@ -54,12 +54,20 @@ describe('where the profiles come from', () => {
     expect(s.serverError).toBeUndefined();
   });
 
-  it('takes an empty list from the server as none, not as "use the bundle"', async () => {
+  it('uses the bundle when the server has the feature and lists no profiles', async () => {
     serve(() => json({ profiles: [] }));
+    const s = await loadProfileState();
+    expect(s.config.source).toBe('bundle');
+    expect(s.config.profiles.map((p) => p.id)).toEqual(['lab']);
+    expect(s.errors).toEqual([]);
+    expect(s.serverError).toBeUndefined();
+  });
+
+  it('does not use the bundle when the server lists only profiles this app cannot read', async () => {
+    serve(() => json({ profiles: [{ id: 'r', type: 'rstudio', label: 'RStudio' }] }));
     const s = await loadProfileState();
     expect(s.config.source).toBe('server');
     expect(s.config.profiles).toEqual([]);
-    expect(s.serverError).toBeUndefined();
   });
 
   it('falls back to the bundle on a 404, a server without the feature', async () => {

@@ -19,17 +19,6 @@ test.beforeEach(async ({ page }) => {
   await loginAs(page, 'admin', passwordFor(creds, 'admin'));
 });
 
-/**
- * Answer GET /interactive/profiles as a server without the feature does,
- * for tests that pick the bundle's profiles by id: a server that has the
- * feature would otherwise replace them.
- */
-async function useBundledProfiles(page: Page) {
-  await page.route('**/api/v1/interactive/profiles', (route) =>
-    route.fulfill({ status: 404, json: { error: 'not found' } }),
-  );
-}
-
 async function offered(page: Page): Promise<string[] | undefined> {
   const me = await (await page.request.get('/api/v1/auth/me')).json();
   return me.interactive ?? undefined;
@@ -89,7 +78,6 @@ test('a terminal starts, is listed as running, and is stopped from the list', as
   test.skip(!((await offered(page)) ?? ['terminal']).includes('terminal'), 'no terminals here');
   test.setTimeout(240_000);
   const violations = await watchCsp(page);
-  await useBundledProfiles(page);
 
   await page.goto(APP_URL);
   await page.getByTestId('kind').selectOption('terminal');
@@ -248,7 +236,6 @@ test('a session with no slot says it is waiting, for how long, and can be stoppe
 test('a named session shows its name, even where the server cannot store it', async ({ page }) => {
   const kinds = (await offered(page)) ?? ['jupyter', 'vscode', 'terminal'];
   test.skip(!kinds.includes('jupyter'), 'JupyterLab is not offered here');
-  await useBundledProfiles(page);
   const posts: unknown[] = [];
   page.on('request', (r) => {
     if (r.method() === 'POST' && r.url().endsWith('/api/v1/jupyter/instances')) posts.push(r.postDataJSON());
@@ -378,7 +365,6 @@ test('a desktop is offered when the server names it, and opens at its console pa
   page,
 }) => {
   const violations = await watchCsp(page);
-  await useBundledProfiles(page);
   await page.route('**/api/v1/auth/me', async (route) => {
     const res = await route.fetch();
     const me = await res.json();
@@ -435,31 +421,16 @@ test('a desktop is offered when the server names it, and opens at its console pa
   await expect(page.getByTestId('job-link')).toHaveAttribute('href', '/jobs/999.0');
 });
 
-test("profiles come from the server when it has them, and from the bundle when it does not", async ({
-  page,
-}) => {
+// The demo pool configures no profiles, so this is what a site sees that
+// has configured none either.
+test("the bundle's profiles are offered when the access point lists none", async ({ page }) => {
   const res = await page.request.get('/api/v1/interactive/profiles');
+  expect(res.status()).toBe(200);
+  expect((await res.json()).profiles).toEqual([]);
   await page.goto(APP_URL);
-  await expect(page.getByTestId('start-form')).toBeVisible();
-  // A server from before the feature answers 404, or with the web
-  // console's index.html and a 200: its catch-all takes any path it
-  // does not know. Either way, the bundle's profiles.json.
-  const served =
-    res.status() !== 404 && !(res.headers()['content-type'] ?? '').startsWith('text/html');
-  if (!served) {
-    await expect(page.getByTestId('profile-jupyterlab')).toBeVisible();
-  } else {
-    expect(res.status()).toBe(200);
-    const { profiles } = await res.json();
-    const first = (profiles ?? []).find((p: { type: string }) =>
-      ['jupyter', 'vscode', 'desktop', 'terminal'].includes(p.type),
-    );
-    if (first) {
-      await page.getByTestId('kind').selectOption(first.type);
-      await expect(page.getByTestId(`profile-${first.id}`)).toBeVisible();
-    }
-    await expect(page.getByTestId('profile-jupyterlab')).toHaveCount(0);
-  }
+  await page.getByTestId('kind').selectOption('jupyter');
+  await expect(page.getByTestId('profile-jupyterlab')).toBeVisible();
+  await expect(page.getByTestId('profile-jupyterlab')).toBeChecked();
   await expect(page.getByTestId('profiles-error')).toHaveCount(0);
 });
 
